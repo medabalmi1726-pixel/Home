@@ -1,0 +1,1078 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 0: Global Safety Net (Default-Deny Catch-All)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Hardened Global Helpers
+    // =========================================================================
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function userEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function userEmailKey() {
+      return userEmail().replace('[^a-z0-9]', '_');
+    }
+
+    // Bootstrapped private family owner from runtime email
+    function isBootstrappedOwner() {
+      return isVerifiedUser() && userEmail() == 'medabalmi1726@gmail.com';
+    }
+
+    function hasValidInvite() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/familyInvites/$(userEmailKey()))
+        && get(/databases/$(database)/documents/familyInvites/$(userEmailKey())).data.email == userEmail();
+    }
+
+    function isFamilyAdmin() {
+      return isBootstrappedOwner()
+        || (
+          hasValidInvite()
+          && get(/databases/$(database)/documents/familyInvites/$(userEmailKey())).data.role == 'admin'
+        );
+    }
+
+    function isFamilyMember() {
+      return isBootstrappedOwner() || hasValidInvite();
+    }
+
+    function householdExists(householdId) {
+      return exists(/databases/$(database)/documents/households/$(householdId));
+    }
+
+    function isBoundedUidList(arr) {
+      return arr is list
+        && arr.size() <= 20
+        && (arr.size() == 0 || (arr[0] is string && isValidId(arr[0])));
+    }
+
+    // =========================================================================
+    // Pillar 2: Standalone Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+
+    function isValidFamilyInvite(data, inviteKey) {
+      return data.keys().hasAll(['email', 'label', 'role', 'addedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'label', 'role', 'addedByUid', 'createdAt', 'updatedAt'])
+        && data.email is string
+        && data.email.size() >= 5
+        && data.email.size() <= 120
+        && data.email.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$')
+        && data.email.replace('[^a-z0-9]', '_') == inviteKey
+        && data.label is string
+        && data.label.size() >= 1
+        && data.label.size() <= 60
+        && data.role in ['member', 'admin']
+        && isValidId(data.addedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHousehold(data) {
+      return data.keys().hasAll(['name', 'ownerUid', 'currentWeekStart', 'rotationCount', 'starterSeeded', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'ownerUid', 'currentWeekStart', 'rotationCount', 'starterSeeded', 'createdAt', 'updatedAt'])
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && isValidId(data.ownerUid)
+        && data.currentWeekStart is string
+        && data.currentWeekStart.size() == 10
+        && data.currentWeekStart.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.rotationCount is int
+        && data.rotationCount >= 0
+        && data.rotationCount <= 100000
+        && data.starterSeeded is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFamilyMember(data, householdId, memberUid) {
+      return data.keys().hasAll(['householdId', 'uid', 'displayName', 'role', 'avatarColor', 'orderIndex', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['householdId', 'uid', 'displayName', 'role', 'avatarColor', 'orderIndex', 'createdAt', 'updatedAt'])
+        && data.householdId is string
+        && data.householdId.size() >= 1
+        && data.householdId.size() <= 64
+        && data.householdId == householdId
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == memberUid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 60
+        && data.role in ['member', 'admin']
+        && data.avatarColor in ['spruce', 'slate', 'indigo', 'amber', 'teal', 'rose']
+        && data.orderIndex is int
+        && data.orderIndex >= 0
+        && data.orderIndex <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFcmToken(data, householdId, memberUid) {
+      return data.keys().hasAll(['householdId', 'uid', 'token', 'platform', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['householdId', 'uid', 'token', 'platform', 'createdAt', 'updatedAt'])
+        && data.householdId is string
+        && data.householdId.size() >= 1
+        && data.householdId.size() <= 64
+        && data.householdId == householdId
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == memberUid
+        && data.token is string
+        && data.token.size() >= 10
+        && data.token.size() <= 512
+        && data.platform is string
+        && data.platform.size() >= 1
+        && data.platform.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGroceryItem(data, householdId) {
+      return data.keys().hasAll(['householdId', 'name', 'quantity', 'category', 'notes', 'checked', 'addedByUid', 'addedByName', 'checkedByName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['householdId', 'name', 'quantity', 'category', 'notes', 'checked', 'addedByUid', 'addedByName', 'checkedByName', 'createdAt', 'updatedAt'])
+        && data.householdId is string
+        && data.householdId.size() >= 1
+        && data.householdId.size() <= 64
+        && data.householdId == householdId
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && data.quantity is string
+        && data.quantity.size() >= 1
+        && data.quantity.size() <= 40
+        && data.category in ['Produce', 'Dairy & Eggs', 'Pantry', 'Bakery', 'Frozen', 'Household']
+        && data.notes is string
+        && data.notes.size() <= 160
+        && data.checked is bool
+        && isValidId(data.addedByUid)
+        && data.addedByName is string
+        && data.addedByName.size() >= 1
+        && data.addedByName.size() <= 60
+        && data.checkedByName is string
+        && data.checkedByName.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChoreItem(data, householdId) {
+      return data.keys().hasAll(['householdId', 'title', 'room', 'dayOfWeek', 'rotatesWeekly', 'assignedMemberUid', 'assignedMemberName', 'status', 'completedByName', 'weekStart', 'notes', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['householdId', 'title', 'room', 'dayOfWeek', 'rotatesWeekly', 'assignedMemberUid', 'assignedMemberName', 'status', 'completedByName', 'weekStart', 'notes', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.householdId is string
+        && data.householdId.size() >= 1
+        && data.householdId.size() <= 64
+        && data.householdId == householdId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 100
+        && data.room in ['Kitchen', 'Living Area', 'Bathrooms', 'Laundry', 'Outdoors', 'General']
+        && data.dayOfWeek in ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Anytime']
+        && data.rotatesWeekly is bool
+        && isValidId(data.assignedMemberUid)
+        && data.assignedMemberName is string
+        && data.assignedMemberName.size() >= 1
+        && data.assignedMemberName.size() <= 60
+        && data.status in ['pending', 'done']
+        && data.completedByName is string
+        && data.completedByName.size() <= 60
+        && data.weekStart is string
+        && data.weekStart.size() == 10
+        && data.weekStart.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.notes is string
+        && data.notes.size() <= 200
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnnouncement(data, householdId) {
+      return data.keys().hasAll(['householdId', 'title', 'body', 'priority', 'pinned', 'authorUid', 'authorName', 'acknowledgedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['householdId', 'title', 'body', 'priority', 'pinned', 'authorUid', 'authorName', 'acknowledgedBy', 'createdAt', 'updatedAt'])
+        && data.householdId is string
+        && data.householdId.size() >= 1
+        && data.householdId.size() <= 64
+        && data.householdId == householdId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.body is string
+        && data.body.size() >= 1
+        && data.body.size() <= 1000
+        && data.priority in ['normal', 'important', 'urgent']
+        && data.pinned is bool
+        && isValidId(data.authorUid)
+        && data.authorName is string
+        && data.authorName.size() >= 1
+        && data.authorName.size() <= 60
+        && isBoundedUidList(data.acknowledgedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExpense(data, householdId) {
+      return data.keys().hasAll(['householdId', 'description', 'amountCents', 'category', 'monthKey', 'expenseDate', 'paidByUid', 'paidByName', 'notes', 'loggedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['householdId', 'description', 'amountCents', 'category', 'monthKey', 'expenseDate', 'paidByUid', 'paidByName', 'notes', 'loggedByUid', 'createdAt', 'updatedAt'])
+        && data.householdId is string
+        && data.householdId.size() >= 1
+        && data.householdId.size() <= 64
+        && data.householdId == householdId
+        && data.description is string
+        && data.description.size() >= 1
+        && data.description.size() <= 120
+        && data.amountCents is int
+        && data.amountCents >= 1
+        && data.amountCents <= 100000000
+        && data.category in ['Groceries', 'Utilities', 'Supplies', 'Dining', 'Maintenance', 'Other']
+        && data.monthKey is string
+        && data.monthKey.size() == 7
+        && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$')
+        && data.expenseDate is string
+        && data.expenseDate.size() == 10
+        && data.expenseDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isValidId(data.paidByUid)
+        && data.paidByName is string
+        && data.paidByName.size() >= 1
+        && data.paidByName.size() <= 60
+        && data.notes is string
+        && data.notes.size() <= 200
+        && isValidId(data.loggedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data, householdId) {
+      return data.keys().hasAll(['householdId', 'type', 'choreId', 'choreTitle', 'recipientUid', 'actorUid', 'actorName', 'message', 'readBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['householdId', 'type', 'choreId', 'choreTitle', 'recipientUid', 'actorUid', 'actorName', 'message', 'readBy', 'createdAt', 'updatedAt'])
+        && data.householdId is string
+        && data.householdId.size() >= 1
+        && data.householdId.size() <= 64
+        && data.householdId == householdId
+        && data.type in ['chore_assigned', 'chore_completed', 'week_rotated']
+        && isValidId(data.choreId)
+        && data.choreTitle is string
+        && data.choreTitle.size() >= 1
+        && data.choreTitle.size() <= 100
+        && isValidId(data.recipientUid)
+        && isValidId(data.actorUid)
+        && data.actorName is string
+        && data.actorName.size() >= 1
+        && data.actorName.size() <= 60
+        && data.message is string
+        && data.message.size() >= 1
+        && data.message.size() <= 240
+        && isBoundedUidList(data.readBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, householdId) {
+      return data.keys().hasAll(['householdId', 'text', 'senderUid', 'senderName', 'senderColor', 'sharedType', 'sharedRefId', 'sharedTitle', 'sharedMeta', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['householdId', 'text', 'senderUid', 'senderName', 'senderColor', 'sharedType', 'sharedRefId', 'sharedTitle', 'sharedMeta', 'createdAt', 'updatedAt'])
+        && data.householdId is string
+        && data.householdId.size() >= 1
+        && data.householdId.size() <= 64
+        && data.householdId == householdId
+        && data.text is string
+        && data.text.size() >= 1
+        && data.text.size() <= 1000
+        && isValidId(data.senderUid)
+        && data.senderName is string
+        && data.senderName.size() >= 1
+        && data.senderName.size() <= 60
+        && data.senderColor in ['spruce', 'slate', 'indigo', 'amber', 'teal', 'rose']
+        && data.sharedType in ['none', 'grocery', 'chore', 'expense', 'announcement', 'recipe', 'location']
+        && data.sharedRefId is string
+        && data.sharedRefId.size() <= 128
+        && (data.sharedRefId == '' || isValidId(data.sharedRefId))
+        && data.sharedTitle is string
+        && data.sharedTitle.size() <= 120
+        && data.sharedMeta is string
+        && data.sharedMeta.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isSafeRecipeImageUrl(url) {
+      return url is string
+        && url.size() <= 300
+        && (
+          url == ''
+          || url.matches('^/(src/)?assets/[a-zA-Z0-9_./\\-]+$')
+          || url.matches('^/api/recipe-images/[a-zA-Z0-9_\\-]+$')
+        );
+    }
+
+    function isValidFamilyRecipe(data, householdId) {
+      return data.keys().hasAll(['householdId', 'title', 'mealCategory', 'prepMinutes', 'servings', 'ingredientsText', 'stepsText', 'imageUrl', 'authorUid', 'authorName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['householdId', 'title', 'mealCategory', 'prepMinutes', 'servings', 'ingredientsText', 'stepsText', 'imageUrl', 'authorUid', 'authorName', 'createdAt', 'updatedAt'])
+        && data.householdId is string
+        && data.householdId.size() >= 1
+        && data.householdId.size() <= 64
+        && data.householdId == householdId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 100
+        && data.mealCategory in ['Breakfast', 'Lunch', 'Dinner', 'Snack', 'Dessert']
+        && data.prepMinutes is int
+        && data.prepMinutes >= 1
+        && data.prepMinutes <= 600
+        && data.servings is int
+        && data.servings >= 1
+        && data.servings <= 30
+        && data.ingredientsText is string
+        && data.ingredientsText.size() >= 1
+        && data.ingredientsText.size() <= 2000
+        && data.stepsText is string
+        && data.stepsText.size() >= 1
+        && data.stepsText.size() <= 3000
+        && isSafeRecipeImageUrl(data.imageUrl)
+        && isValidId(data.authorUid)
+        && data.authorName is string
+        && data.authorName.size() >= 1
+        && data.authorName.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMealPlanEntry(data, householdId) {
+      return data.keys().hasAll(['householdId', 'weekStart', 'dayOfWeek', 'mealSlot', 'recipeId', 'recipeTitle', 'recipeImageUrl', 'servings', 'notes', 'assignedCookUid', 'assignedCookName', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['householdId', 'weekStart', 'dayOfWeek', 'mealSlot', 'recipeId', 'recipeTitle', 'recipeImageUrl', 'servings', 'notes', 'assignedCookUid', 'assignedCookName', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.householdId is string
+        && data.householdId.size() >= 1
+        && data.householdId.size() <= 64
+        && data.householdId == householdId
+        && data.weekStart is string
+        && data.weekStart.size() == 10
+        && data.weekStart.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.dayOfWeek in ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+        && data.mealSlot in ['Breakfast', 'Lunch', 'Dinner']
+        && data.recipeId is string
+        && data.recipeId.size() <= 128
+        && (data.recipeId == '' || isValidId(data.recipeId))
+        && data.recipeTitle is string
+        && data.recipeTitle.size() >= 1
+        && data.recipeTitle.size() <= 100
+        && isSafeRecipeImageUrl(data.recipeImageUrl)
+        && data.servings is int
+        && data.servings >= 1
+        && data.servings <= 30
+        && data.notes is string
+        && data.notes.size() <= 160
+        && isValidId(data.assignedCookUid)
+        && data.assignedCookName is string
+        && data.assignedCookName.size() >= 1
+        && data.assignedCookName.size() <= 60
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLiveLocation(data, householdId, memberUid) {
+      return data.keys().hasAll(['householdId', 'uid', 'displayName', 'avatarColor', 'lat', 'lng', 'accuracyMeters', 'statusNote', 'isSharing', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['householdId', 'uid', 'displayName', 'avatarColor', 'lat', 'lng', 'accuracyMeters', 'statusNote', 'isSharing', 'createdAt', 'updatedAt'])
+        && data.householdId is string
+        && data.householdId.size() >= 1
+        && data.householdId.size() <= 64
+        && data.householdId == householdId
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == memberUid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 60
+        && data.avatarColor in ['spruce', 'slate', 'indigo', 'amber', 'teal', 'rose']
+        && data.lat is number
+        && data.lat >= -90.0
+        && data.lat <= 90.0
+        && data.lng is number
+        && data.lng >= -180.0
+        && data.lng <= 180.0
+        && data.accuracyMeters is int
+        && data.accuracyMeters >= 0
+        && data.accuracyMeters <= 50000
+        && data.statusNote is string
+        && data.statusNote.size() <= 80
+        && data.isSharing is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection 1: /familyInvites/{inviteKey} (PII-Isolated Allowlist)
+    // =========================================================================
+    match /familyInvites/{inviteKey} {
+      allow get: if isVerifiedUser()
+        && isValidId(inviteKey)
+        && (
+          isFamilyAdmin()
+          || (inviteKey == userEmailKey() && existing().email == userEmail())
+        );
+
+      allow list: if isFamilyAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(inviteKey)
+        && isValidFamilyInvite(incoming(), inviteKey)
+        && incoming().addedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isFamilyAdmin();
+
+      allow update: if isVerifiedUser()
+        && isValidId(inviteKey)
+        && isValidFamilyInvite(incoming(), inviteKey)
+        && incoming().email == existing().email
+        && incoming().addedByUid == existing().addedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'role', 'updatedAt'])
+        && isFamilyAdmin();
+
+      allow delete: if isVerifiedUser()
+        && isValidId(inviteKey)
+        && isFamilyAdmin();
+    }
+
+    // =========================================================================
+    // Collection 2: /households/{householdId} (Root Master Document)
+    // =========================================================================
+    match /households/{householdId} {
+      allow get: if isVerifiedUser()
+        && isValidId(householdId)
+        && isFamilyMember();
+
+      allow list: if isFamilyAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(householdId)
+        && isValidHousehold(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isFamilyAdmin();
+
+      allow update: if isVerifiedUser()
+        && isValidId(householdId)
+        && isValidHousehold(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isFamilyAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'starterSeeded', 'currentWeekStart', 'rotationCount', 'updatedAt'])
+          )
+          ||
+          (
+            isFamilyMember()
+            && incoming().rotationCount == existing().rotationCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['currentWeekStart', 'rotationCount', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+
+      // =======================================================================
+      // Subcollection 2a: /households/{householdId}/members/{memberUid} (Non-PII)
+      // =======================================================================
+      match /members/{memberUid} {
+        allow get: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(memberUid)
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow list: if isVerifiedUser()
+          && isValidId(householdId)
+          && existing().householdId == householdId
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(memberUid)
+          && isValidFamilyMember(incoming(), householdId, memberUid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && householdExists(householdId)
+          && (
+            isFamilyAdmin()
+            || (isFamilyMember() && request.auth.uid == memberUid && incoming().role == 'member')
+          );
+
+        allow update: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(memberUid)
+          && isValidFamilyMember(incoming(), householdId, memberUid)
+          && incoming().householdId == existing().householdId
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && householdExists(householdId)
+          && (
+            (
+              isFamilyAdmin()
+              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'avatarColor', 'orderIndex', 'updatedAt'])
+            )
+            ||
+            (
+              isFamilyMember()
+              && request.auth.uid == memberUid
+              && incoming().role == existing().role
+              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarColor', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(memberUid)
+          && isFamilyAdmin()
+          && householdExists(householdId);
+
+        // ---------------------------------------------------------------------
+        // Subcollection 2a-i: Owner-Only FCM Device Tokens
+        // ---------------------------------------------------------------------
+        match /fcmTokens/{tokenId} {
+          allow get: if isVerifiedUser()
+            && isValidId(householdId)
+            && isValidId(memberUid)
+            && isValidId(tokenId)
+            && request.auth.uid == memberUid
+            && isFamilyMember()
+            && householdExists(householdId);
+
+          allow list: if isVerifiedUser()
+            && isValidId(householdId)
+            && isValidId(memberUid)
+            && request.auth.uid == memberUid
+            && existing().uid == request.auth.uid
+            && isFamilyMember()
+            && householdExists(householdId);
+
+          allow create: if isVerifiedUser()
+            && isValidId(householdId)
+            && isValidId(memberUid)
+            && isValidId(tokenId)
+            && request.auth.uid == memberUid
+            && isValidFcmToken(incoming(), householdId, memberUid)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && isFamilyMember()
+            && householdExists(householdId);
+
+          allow update: if isVerifiedUser()
+            && isValidId(householdId)
+            && isValidId(memberUid)
+            && isValidId(tokenId)
+            && request.auth.uid == memberUid
+            && isValidFcmToken(incoming(), householdId, memberUid)
+            && incoming().householdId == existing().householdId
+            && incoming().uid == existing().uid
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['token', 'platform', 'updatedAt'])
+            && isFamilyMember()
+            && householdExists(householdId);
+
+          allow delete: if isVerifiedUser()
+            && isValidId(householdId)
+            && isValidId(memberUid)
+            && isValidId(tokenId)
+            && request.auth.uid == memberUid
+            && isFamilyMember()
+            && householdExists(householdId);
+        }
+      }
+
+      // =======================================================================
+      // Subcollection 2b: /households/{householdId}/groceries/{itemId}
+      // =======================================================================
+      match /groceries/{itemId} {
+        allow get: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(itemId)
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow list: if isVerifiedUser()
+          && isValidId(householdId)
+          && existing().householdId == householdId
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(itemId)
+          && isValidGroceryItem(incoming(), householdId)
+          && incoming().addedByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(itemId)
+          && isValidGroceryItem(incoming(), householdId)
+          && incoming().householdId == existing().householdId
+          && incoming().addedByUid == existing().addedByUid
+          && incoming().addedByName == existing().addedByName
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isFamilyMember()
+          && householdExists(householdId)
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['checked', 'checkedByName', 'updatedAt'])
+            ||
+            (
+              (isFamilyAdmin() || existing().addedByUid == request.auth.uid)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'quantity', 'category', 'notes', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(itemId)
+          && isFamilyMember()
+          && householdExists(householdId);
+      }
+
+      // =======================================================================
+      // Subcollection 2c: /households/{householdId}/chores/{choreId}
+      // =======================================================================
+      match /chores/{choreId} {
+        allow get: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(choreId)
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow list: if isVerifiedUser()
+          && isValidId(householdId)
+          && existing().householdId == householdId
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(choreId)
+          && isValidChoreItem(incoming(), householdId)
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(choreId)
+          && isValidChoreItem(incoming(), householdId)
+          && incoming().householdId == existing().householdId
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isFamilyMember()
+          && householdExists(householdId)
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedByName', 'updatedAt'])
+            ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['assignedMemberUid', 'assignedMemberName', 'status', 'completedByName', 'weekStart', 'updatedAt'])
+            ||
+            (
+              (isFamilyAdmin() || existing().createdByUid == request.auth.uid)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'room', 'dayOfWeek', 'rotatesWeekly', 'assignedMemberUid', 'assignedMemberName', 'notes', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(choreId)
+          && (isFamilyAdmin() || existing().createdByUid == request.auth.uid)
+          && isFamilyMember()
+          && householdExists(householdId);
+      }
+
+      // =======================================================================
+      // Subcollection 2d: /households/{householdId}/announcements/{announcementId}
+      // =======================================================================
+      match /announcements/{announcementId} {
+        allow get: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(announcementId)
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow list: if isVerifiedUser()
+          && isValidId(householdId)
+          && existing().householdId == householdId
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(announcementId)
+          && isValidAnnouncement(incoming(), householdId)
+          && incoming().authorUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(announcementId)
+          && isValidAnnouncement(incoming(), householdId)
+          && incoming().householdId == existing().householdId
+          && incoming().authorUid == existing().authorUid
+          && incoming().authorName == existing().authorName
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isFamilyMember()
+          && householdExists(householdId)
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['acknowledgedBy', 'updatedAt'])
+            ||
+            (
+              (isFamilyAdmin() || existing().authorUid == request.auth.uid)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'priority', 'pinned', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(announcementId)
+          && (isFamilyAdmin() || existing().authorUid == request.auth.uid)
+          && isFamilyMember()
+          && householdExists(householdId);
+      }
+
+      // =======================================================================
+      // Subcollection 2e: /households/{householdId}/expenses/{expenseId}
+      // =======================================================================
+      match /expenses/{expenseId} {
+        allow get: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(expenseId)
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow list: if isVerifiedUser()
+          && isValidId(householdId)
+          && existing().householdId == householdId
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(expenseId)
+          && isValidExpense(incoming(), householdId)
+          && incoming().loggedByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(expenseId)
+          && isValidExpense(incoming(), householdId)
+          && incoming().householdId == existing().householdId
+          && incoming().loggedByUid == existing().loggedByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isFamilyMember()
+          && householdExists(householdId)
+          && (isFamilyAdmin() || existing().loggedByUid == request.auth.uid)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['description', 'amountCents', 'category', 'monthKey', 'expenseDate', 'paidByUid', 'paidByName', 'notes', 'updatedAt']);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(expenseId)
+          && (isFamilyAdmin() || existing().loggedByUid == request.auth.uid)
+          && isFamilyMember()
+          && householdExists(householdId);
+      }
+
+      // =======================================================================
+      // Subcollection 2f: /households/{householdId}/notifications/{notificationId}
+      // =======================================================================
+      match /notifications/{notificationId} {
+        allow get: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(notificationId)
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow list: if isVerifiedUser()
+          && isValidId(householdId)
+          && existing().householdId == householdId
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(notificationId)
+          && isValidNotification(incoming(), householdId)
+          && incoming().actorUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(notificationId)
+          && isValidNotification(incoming(), householdId)
+          && incoming().householdId == existing().householdId
+          && incoming().type == existing().type
+          && incoming().choreId == existing().choreId
+          && incoming().choreTitle == existing().choreTitle
+          && incoming().recipientUid == existing().recipientUid
+          && incoming().actorUid == existing().actorUid
+          && incoming().actorName == existing().actorName
+          && incoming().message == existing().message
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['readBy', 'updatedAt'])
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(notificationId)
+          && isFamilyAdmin()
+          && householdExists(householdId);
+      }
+
+      // =======================================================================
+      // Subcollection 2g: /households/{householdId}/messages/{messageId}
+      // =======================================================================
+      match /messages/{messageId} {
+        allow get: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(messageId)
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow list: if isVerifiedUser()
+          && isValidId(householdId)
+          && existing().householdId == householdId
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(messageId)
+          && isValidChatMessage(incoming(), householdId)
+          && incoming().senderUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(messageId)
+          && isValidChatMessage(incoming(), householdId)
+          && incoming().householdId == existing().householdId
+          && incoming().senderUid == existing().senderUid
+          && incoming().senderName == existing().senderName
+          && incoming().senderColor == existing().senderColor
+          && incoming().sharedType == existing().sharedType
+          && incoming().sharedRefId == existing().sharedRefId
+          && incoming().sharedTitle == existing().sharedTitle
+          && incoming().sharedMeta == existing().sharedMeta
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && existing().senderUid == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt'])
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(messageId)
+          && (isFamilyAdmin() || existing().senderUid == request.auth.uid)
+          && isFamilyMember()
+          && householdExists(householdId);
+      }
+
+      // =======================================================================
+      // Subcollection 2h: /households/{householdId}/recipes/{recipeId}
+      // =======================================================================
+      match /recipes/{recipeId} {
+        allow get: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(recipeId)
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow list: if isVerifiedUser()
+          && isValidId(householdId)
+          && existing().householdId == householdId
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(recipeId)
+          && isValidFamilyRecipe(incoming(), householdId)
+          && incoming().authorUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(recipeId)
+          && isValidFamilyRecipe(incoming(), householdId)
+          && incoming().householdId == existing().householdId
+          && incoming().authorUid == existing().authorUid
+          && incoming().authorName == existing().authorName
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isFamilyMember()
+          && householdExists(householdId)
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['imageUrl', 'updatedAt'])
+            ||
+            (
+              (isFamilyAdmin() || existing().authorUid == request.auth.uid)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'mealCategory', 'prepMinutes', 'servings', 'ingredientsText', 'stepsText', 'imageUrl', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(recipeId)
+          && (isFamilyAdmin() || existing().authorUid == request.auth.uid)
+          && isFamilyMember()
+          && householdExists(householdId);
+      }
+
+      // =======================================================================
+      // Subcollection 2i: /households/{householdId}/mealPlans/{planId}
+      // =======================================================================
+      match /mealPlans/{planId} {
+        allow get: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(planId)
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow list: if isVerifiedUser()
+          && isValidId(householdId)
+          && existing().householdId == householdId
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(planId)
+          && isValidMealPlanEntry(incoming(), householdId)
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(planId)
+          && isValidMealPlanEntry(incoming(), householdId)
+          && incoming().householdId == existing().householdId
+          && incoming().weekStart == existing().weekStart
+          && incoming().dayOfWeek == existing().dayOfWeek
+          && incoming().mealSlot == existing().mealSlot
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isFamilyMember()
+          && householdExists(householdId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['recipeId', 'recipeTitle', 'recipeImageUrl', 'servings', 'notes', 'assignedCookUid', 'assignedCookName', 'updatedAt']);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(planId)
+          && isFamilyMember()
+          && householdExists(householdId);
+      }
+
+      // =======================================================================
+      // Subcollection 2j: /households/{householdId}/liveLocations/{memberUid}
+      // =======================================================================
+      match /liveLocations/{memberUid} {
+        allow get: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(memberUid)
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow list: if isVerifiedUser()
+          && isValidId(householdId)
+          && existing().householdId == householdId
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(memberUid)
+          && request.auth.uid == memberUid
+          && isValidLiveLocation(incoming(), householdId, memberUid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(memberUid)
+          && request.auth.uid == memberUid
+          && isValidLiveLocation(incoming(), householdId, memberUid)
+          && incoming().householdId == existing().householdId
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarColor', 'lat', 'lng', 'accuracyMeters', 'statusNote', 'isSharing', 'updatedAt'])
+          && isFamilyMember()
+          && householdExists(householdId);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(householdId)
+          && isValidId(memberUid)
+          && (request.auth.uid == memberUid || isFamilyAdmin())
+          && isFamilyMember()
+          && householdExists(householdId);
+      }
+    }
+  }
+}

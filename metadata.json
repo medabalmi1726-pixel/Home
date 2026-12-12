@@ -1,0 +1,6 @@
+{
+  "name": "Hearth Family Hub",
+  "description": "A private real-time family household hub with Google Sign-In, Firestore sync, shared grocery list, rotating weekly chores, house announcements, monthly expense tracking, and real-time chore notifications.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

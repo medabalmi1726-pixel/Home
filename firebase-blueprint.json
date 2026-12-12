@@ -1,0 +1,1041 @@
+{
+  "entities": {
+    "Household": {
+      "title": "Household",
+      "description": "Root configuration document for the private family household hub.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name of the family household."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the family admin who initialized the household."
+        },
+        "currentWeekStart": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "ISO date string (YYYY-MM-DD) for the Monday of the active chore week."
+        },
+        "rotationCount": {
+          "type": "integer",
+          "description": "Total number of weekly chore rotations performed."
+        },
+        "starterSeeded": {
+          "type": "boolean",
+          "description": "Whether starter items have been seeded once by the admin."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the household was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last household update."
+        }
+      },
+      "required": [
+        "name",
+        "ownerUid",
+        "currentWeekStart",
+        "rotationCount",
+        "starterSeeded",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FamilyInvite": {
+      "title": "FamilyInvite",
+      "description": "Private allowlist record granting a specific verified Google email access to the family hub. Contains PII (email) and is strictly isolated to the family admin and the matching verified user.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 120,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$",
+          "description": "Lowercase normalized email address of the approved family member."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Friendly display label for the family member (e.g., Mom, Alex)."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["member", "admin"],
+          "description": "Role granted within the family hub."
+        },
+        "addedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the admin who created this invite."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the invite was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the invite was last modified."
+        }
+      },
+      "required": ["email", "label", "role", "addedByUid", "createdAt", "updatedAt"]
+    },
+    "FamilyMember": {
+      "title": "FamilyMember",
+      "description": "Non-PII public household roster profile for a verified family member.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent household document ID."
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the family member."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display name shown on chores, groceries, expenses, and announcements."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["member", "admin"],
+          "description": "Household role."
+        },
+        "avatarColor": {
+          "type": "string",
+          "enum": ["spruce", "slate", "indigo", "amber", "teal", "rose"],
+          "description": "Color token for member initials badge."
+        },
+        "orderIndex": {
+          "type": "integer",
+          "description": "Stable sort position in the weekly chore rotation order."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when member joined."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": [
+        "householdId",
+        "uid",
+        "displayName",
+        "role",
+        "avatarColor",
+        "orderIndex",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FcmDeviceToken": {
+      "title": "FcmDeviceToken",
+      "description": "Private Firebase Cloud Messaging device registration token for real-time chore push notifications. Strictly owner-only.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent household document ID."
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "token": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 512,
+          "description": "FCM browser registration token."
+        },
+        "platform": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Device platform label (e.g., web-browser)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when registered."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when refreshed."
+        }
+      },
+      "required": ["householdId", "uid", "token", "platform", "createdAt", "updatedAt"]
+    },
+    "GroceryItem": {
+      "title": "GroceryItem",
+      "description": "An item on the shared real-time family grocery list.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent household document ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Name of the grocery item."
+        },
+        "quantity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Quantity or pack size (e.g., 2 gallons, 1 bunch)."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Produce", "Dairy & Eggs", "Pantry", "Bakery", "Frozen", "Household"],
+          "description": "Aisle category for grouping."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional brand or preparation note."
+        },
+        "checked": {
+          "type": "boolean",
+          "description": "Whether the item has been picked up."
+        },
+        "addedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the family member who added the item."
+        },
+        "addedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display name of the family member who added the item."
+        },
+        "checkedByName": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Display name of who checked off the item, or empty string."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when item was added."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "householdId",
+        "name",
+        "quantity",
+        "category",
+        "notes",
+        "checked",
+        "addedByUid",
+        "addedByName",
+        "checkedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChoreItem": {
+      "title": "ChoreItem",
+      "description": "A recurring household chore that rotates weekly among family members.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent household document ID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Short action title for the chore."
+        },
+        "room": {
+          "type": "string",
+          "enum": ["Kitchen", "Living Area", "Bathrooms", "Laundry", "Outdoors", "General"],
+          "description": "Area of the house."
+        },
+        "dayOfWeek": {
+          "type": "string",
+          "enum": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Anytime"],
+          "description": "Target day of the week."
+        },
+        "rotatesWeekly": {
+          "type": "boolean",
+          "description": "Whether this chore shifts to the next family member on weekly rotation."
+        },
+        "assignedMemberUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the currently assigned family member."
+        },
+        "assignedMemberName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display name of the currently assigned family member."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "done"],
+          "description": "Completion state for the active week."
+        },
+        "completedByName": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Display name of member who marked it done, or empty string."
+        },
+        "weekStart": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "ISO date (YYYY-MM-DD) for the active chore week."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Optional instructions or supplies note."
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the family member who created the chore."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "householdId",
+        "title",
+        "room",
+        "dayOfWeek",
+        "rotatesWeekly",
+        "assignedMemberUid",
+        "assignedMemberName",
+        "status",
+        "completedByName",
+        "weekStart",
+        "notes",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HouseAnnouncement": {
+      "title": "HouseAnnouncement",
+      "description": "A notice or update posted to the shared family board.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent household document ID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Headline of the announcement."
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "Announcement message details."
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["normal", "important", "urgent"],
+          "description": "Visual and semantic urgency level."
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the announcement stays pinned at the top."
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the family member who posted the notice."
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display name of the author."
+        },
+        "acknowledgedBy": {
+          "type": "array",
+          "description": "Bounded list (max 20) of family member UIDs who acknowledged the notice."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when posted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "householdId",
+        "title",
+        "body",
+        "priority",
+        "pinned",
+        "authorUid",
+        "authorName",
+        "acknowledgedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HouseExpense": {
+      "title": "HouseExpense",
+      "description": "A household purchase logged against a family member for monthly spend tracking.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent household document ID."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "What was purchased for the house."
+        },
+        "amountCents": {
+          "type": "integer",
+          "description": "Purchase amount in integer cents (1 to 100000000)."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Groceries", "Utilities", "Supplies", "Dining", "Maintenance", "Other"],
+          "description": "Expense category."
+        },
+        "monthKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^[0-9]{4}-[0-9]{2}$",
+          "description": "Year-month bucket (YYYY-MM) for monthly spend summaries."
+        },
+        "expenseDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Date of purchase (YYYY-MM-DD)."
+        },
+        "paidByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the family member who paid for the purchase."
+        },
+        "paidByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display name of the family member who paid."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Optional store name or receipt note."
+        },
+        "loggedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the family member who entered the expense."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when logged."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "householdId",
+        "description",
+        "amountCents",
+        "category",
+        "monthKey",
+        "expenseDate",
+        "paidByUid",
+        "paidByName",
+        "notes",
+        "loggedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChoreNotification": {
+      "title": "ChoreNotification",
+      "description": "Compact real-time notification event dispatched when a chore is assigned, rotated, or completed.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent household document ID."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["chore_assigned", "chore_completed", "week_rotated"],
+          "description": "Event trigger type."
+        },
+        "choreId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Related chore ID or rotation identifier."
+        },
+        "choreTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Chore title for compact alert display."
+        },
+        "recipientUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Target family member UID, or 'all' for household-wide chore alerts."
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the family member who triggered the event."
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display name of the member who triggered the event."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240,
+          "description": "Human-readable real-time alert message."
+        },
+        "readBy": {
+          "type": "array",
+          "description": "Bounded list (max 20) of member UIDs who have read this alert."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when alert was emitted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "householdId",
+        "type",
+        "choreId",
+        "choreTitle",
+        "recipientUid",
+        "actorUid",
+        "actorName",
+        "message",
+        "readBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Real-time private family chat message with optional inline sharing of a grocery item, chore, expense, or announcement.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent household document ID."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "Chat message text content."
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the family member who sent the message."
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display name of the sender."
+        },
+        "senderColor": {
+          "type": "string",
+          "enum": ["spruce", "slate", "indigo", "amber", "teal", "rose"],
+          "description": "Avatar badge color token."
+        },
+        "sharedType": {
+          "type": "string",
+          "enum": ["none", "grocery", "chore", "expense", "announcement", "recipe", "location"],
+          "description": "Type of household item shared inside the chat message."
+        },
+        "sharedRefId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Document ID of the shared household item, or empty string."
+        },
+        "sharedTitle": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Compact title snapshot of the shared item for low-network rendering."
+        },
+        "sharedMeta": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Compact metadata line for the shared item."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when sent."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "householdId",
+        "text",
+        "senderUid",
+        "senderName",
+        "senderColor",
+        "sharedType",
+        "sharedRefId",
+        "sharedTitle",
+        "sharedMeta",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FamilyRecipe": {
+      "title": "FamilyRecipe",
+      "description": "A shared family recipe with structured ingredient list, preparation steps, and optional dish photo URL.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent household document ID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Dish title."
+        },
+        "mealCategory": {
+          "type": "string",
+          "enum": ["Breakfast", "Lunch", "Dinner", "Snack", "Dessert"],
+          "description": "Primary meal category."
+        },
+        "prepMinutes": {
+          "type": "integer",
+          "description": "Total prep and cook time in minutes (1 to 600)."
+        },
+        "servings": {
+          "type": "integer",
+          "description": "Number of servings (1 to 30)."
+        },
+        "ingredientsText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "Line-delimited structured ingredient list (name | quantity | aisle category)."
+        },
+        "stepsText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 3000,
+          "description": "Cooking instructions."
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Safe relative asset or server-hosted dish photo URL, or empty string."
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the family member who added the recipe."
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display name of the recipe author."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "householdId",
+        "title",
+        "mealCategory",
+        "prepMinutes",
+        "servings",
+        "ingredientsText",
+        "stepsText",
+        "imageUrl",
+        "authorUid",
+        "authorName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MealPlanEntry": {
+      "title": "MealPlanEntry",
+      "description": "A planned meal slot for a specific weekday and meal period linked to the shared family recipe book.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent household document ID."
+        },
+        "weekStart": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "ISO date (YYYY-MM-DD) for Monday of the planned week."
+        },
+        "dayOfWeek": {
+          "type": "string",
+          "enum": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+          "description": "Day of the week."
+        },
+        "mealSlot": {
+          "type": "string",
+          "enum": ["Breakfast", "Lunch", "Dinner"],
+          "description": "Meal period slot."
+        },
+        "recipeId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Linked FamilyRecipe ID, or empty string for a custom meal."
+        },
+        "recipeTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Meal or recipe title."
+        },
+        "recipeImageUrl": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Safe relative asset or server-hosted dish photo URL, or empty string."
+        },
+        "servings": {
+          "type": "integer",
+          "description": "Planned servings (1 to 30)."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional meal prep note."
+        },
+        "assignedCookUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the family member cooking this meal."
+        },
+        "assignedCookName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display name of the assigned cook."
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the family member who scheduled this meal."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when scheduled."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "householdId",
+        "weekStart",
+        "dayOfWeek",
+        "mealSlot",
+        "recipeId",
+        "recipeTitle",
+        "recipeImageUrl",
+        "servings",
+        "notes",
+        "assignedCookUid",
+        "assignedCookName",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LiveLocation": {
+      "title": "LiveLocation",
+      "description": "Opt-in, explicitly revocable live location state for a verified household member.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent household document ID."
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID matching memberUid."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display name shown on the family map pin."
+        },
+        "avatarColor": {
+          "type": "string",
+          "enum": ["spruce", "slate", "indigo", "amber", "teal", "rose"],
+          "description": "Color token for member pin and roster badge."
+        },
+        "lat": {
+          "type": "number",
+          "description": "Latitude in decimal degrees (-90 to 90)."
+        },
+        "lng": {
+          "type": "number",
+          "description": "Longitude in decimal degrees (-180 to 180)."
+        },
+        "accuracyMeters": {
+          "type": "integer",
+          "description": "Reported GPS accuracy radius in meters (0 to 50000)."
+        },
+        "statusNote": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional brief check-in note (e.g., Heading home)."
+        },
+        "isSharing": {
+          "type": "boolean",
+          "description": "Whether the member is actively sharing their live location."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when location record was initialized."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when coordinates or sharing status last updated."
+        }
+      },
+      "required": [
+        "householdId",
+        "uid",
+        "displayName",
+        "avatarColor",
+        "lat",
+        "lng",
+        "accuracyMeters",
+        "statusNote",
+        "isSharing",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/familyInvites/{inviteKey}": {
+      "schema": { "$ref": "#/entities/FamilyInvite" },
+      "description": "Private family email allowlist managed strictly by the household admin."
+    },
+    "/households/{householdId}": {
+      "schema": { "$ref": "#/entities/Household" },
+      "description": "Root household settings and weekly rotation state."
+    },
+    "/households/{householdId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/FamilyMember" },
+      "description": "Non-PII family roster profiles used for chore assignments, expenses, and attribution."
+    },
+    "/households/{householdId}/members/{memberUid}/fcmTokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/FcmDeviceToken" },
+      "description": "Owner-only FCM device push tokens for real-time chore notifications."
+    },
+    "/households/{householdId}/groceries/{itemId}": {
+      "schema": { "$ref": "#/entities/GroceryItem" },
+      "description": "Real-time collaborative family grocery list."
+    },
+    "/households/{householdId}/chores/{choreId}": {
+      "schema": { "$ref": "#/entities/ChoreItem" },
+      "description": "Rotating weekly household chores."
+    },
+    "/households/{householdId}/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/HouseAnnouncement" },
+      "description": "Pinned and recent family house announcements."
+    },
+    "/households/{householdId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/HouseExpense" },
+      "description": "Household purchase log for monthly per-member spend summaries."
+    },
+    "/households/{householdId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/ChoreNotification" },
+      "description": "Compact low-bandwidth real-time chore assignment and completion alerts."
+    },
+    "/households/{householdId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time private family chat thread with household item sharing."
+    },
+    "/households/{householdId}/recipes/{recipeId}": {
+      "schema": { "$ref": "#/entities/FamilyRecipe" },
+      "description": "Shared family recipe book with structured ingredient lists and dish photos."
+    },
+    "/households/{householdId}/mealPlans/{planId}": {
+      "schema": { "$ref": "#/entities/MealPlanEntry" },
+      "description": "Weekly meal planning slots linked to family recipes."
+    },
+    "/households/{householdId}/liveLocations/{memberUid}": {
+      "schema": { "$ref": "#/entities/LiveLocation" },
+      "description": "Opt-in real-time location sharing status per verified household member."
+    }
+  }
+}

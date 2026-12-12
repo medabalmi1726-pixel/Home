@@ -1,0 +1,338 @@
+import { useState, type FormEvent } from 'react';
+import { Bell, Lock, Plus, Trash2 } from 'lucide-react';
+import type { FamilyInvite, FamilyMember, HouseholdDoc, MemberRole } from '../types';
+import {
+  BOOTSTRAPPED_OWNER_EMAIL,
+  LIMITS,
+  validateInviteInput,
+} from '../utils/householdLogic';
+import { AvatarBadge } from './AvatarBadge';
+
+interface FamilyAccessViewProps {
+  household: HouseholdDoc | null;
+  isAdmin: boolean;
+  members: FamilyMember[];
+  invites: FamilyInvite[];
+  fcmStatus: {
+    permission: NotificationPermission | 'unsupported';
+    fcmTokenRegistered: boolean;
+    serviceWorkerReady: boolean;
+  };
+  onInviteMember: (input: {
+    email: string;
+    inviteKey: string;
+    label: string;
+    role: MemberRole;
+  }) => Promise<void>;
+  onRemoveInvite: (inviteKey: string) => Promise<void>;
+  onUpdateHouseholdName: (name: string) => Promise<void>;
+  onEnableNotifications: () => Promise<void>;
+}
+
+export function FamilyAccessView({
+  household,
+  isAdmin,
+  members,
+  invites,
+  fcmStatus,
+  onInviteMember,
+  onRemoveInvite,
+  onUpdateHouseholdName,
+  onEnableNotifications,
+}: FamilyAccessViewProps) {
+  const [email, setEmail] = useState('');
+  const [label, setLabel] = useState('');
+  const [role, setRole] = useState<MemberRole>('member');
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const [submittingInvite, setSubmittingInvite] = useState(false);
+
+  const [homeName, setHomeName] = useState(household?.name || 'Our Family Hub');
+  const [savingName, setSavingName] = useState(false);
+
+  async function handleInviteSubmit(e: FormEvent) {
+    e.preventDefault();
+    setInviteError(null);
+    const result = validateInviteInput({ email, label });
+    if (!result.ok) {
+      setInviteError(result.error);
+      return;
+    }
+
+    setSubmittingInvite(true);
+    try {
+      await onInviteMember({ ...result.data, role });
+      setEmail('');
+      setLabel('');
+      setRole('member');
+    } finally {
+      setSubmittingInvite(false);
+    }
+  }
+
+  async function handleSaveHomeName(e: FormEvent) {
+    e.preventDefault();
+    if (!homeName.trim()) return;
+    setSavingName(true);
+    try {
+      await onUpdateHouseholdName(homeName);
+    } finally {
+      setSavingName(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Real-time Chore Alerts & Firebase Cloud Messaging */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <Bell className="w-4 h-4 text-emerald-900" aria-hidden="true" />
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              Real-Time Chore Alerts (Firebase Cloud Messaging)
+            </h2>
+          </div>
+          <p className="text-sm text-slate-600 max-w-2xl">
+            Receive instant alerts when a weekly chore is assigned to you or completed by another
+            family member. Compact payloads and local offline caching keep updates fast even on
+            weak cellular connections.
+          </p>
+          <p className="text-xs text-slate-500 pt-1">
+            Browser permission:{' '}
+            <span className="font-mono text-slate-800">{fcmStatus.permission}</span>
+            {' · '}
+            FCM push registration:{' '}
+            <span className="font-mono text-slate-800">
+              {fcmStatus.fcmTokenRegistered
+                ? 'Active'
+                : fcmStatus.serviceWorkerReady
+                  ? 'In-app & browser active'
+                  : 'Not yet enabled'}
+            </span>
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onEnableNotifications}
+          className="px-4 py-2 text-sm font-medium text-white bg-emerald-900 hover:bg-emerald-950 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          {fcmStatus.permission === 'granted' ? 'Refresh Chore Alerts' : 'Enable Chore Alerts'}
+        </button>
+      </section>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Active Family Roster & Rotation Order */}
+        <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-100">
+            <h2 className="font-display text-sm font-semibold text-slate-900">
+              Active Family Roster ({members.length})
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Weekly chores rotate in this order
+            </p>
+          </div>
+          <ul className="divide-y divide-slate-100">
+            {members.map((member, index) => (
+              <li
+                key={member.uid}
+                className="px-6 py-3.5 flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="text-xs font-mono tabular-nums text-slate-400 w-4">
+                    {index + 1}.
+                  </span>
+                  <AvatarBadge
+                    name={member.displayName}
+                    color={member.avatarColor}
+                    size="sm"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-slate-900 truncate">
+                      {member.displayName}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {member.role === 'admin' ? 'Family admin' : 'Family member'}
+                    </p>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        {/* Private Family Email Allowlist (Admin Only) */}
+        <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-4">
+            <div>
+              <h2 className="font-display text-sm font-semibold text-slate-900">
+                Private Family Allowlist
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Only approved Google emails can open this hub. All other accounts are blocked by
+                Firestore rules.
+              </p>
+            </div>
+            <Lock className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+          </div>
+
+          <div className="p-6 space-y-6">
+            {isAdmin ? (
+              <>
+                <form onSubmit={handleInviteSubmit} className="space-y-3" noValidate>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                    <div className="sm:col-span-5">
+                      <label
+                        htmlFor="invite-email"
+                        className="block text-xs font-medium text-slate-600 mb-1"
+                      >
+                        Family member Google email
+                      </label>
+                      <input
+                        id="invite-email"
+                        type="email"
+                        value={email}
+                        maxLength={LIMITS.EMAIL_MAX}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="familymember@gmail.com"
+                        className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:border-emerald-800"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-4">
+                      <label
+                        htmlFor="invite-label"
+                        className="block text-xs font-medium text-slate-600 mb-1"
+                      >
+                        Name
+                      </label>
+                      <input
+                        id="invite-label"
+                        type="text"
+                        value={label}
+                        maxLength={LIMITS.LABEL_MAX}
+                        onChange={(e) => setLabel(e.target.value)}
+                        placeholder="e.g. Mom, Sam"
+                        className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:border-emerald-800"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-3">
+                      <label
+                        htmlFor="invite-role"
+                        className="block text-xs font-medium text-slate-600 mb-1"
+                      >
+                        Role
+                      </label>
+                      <select
+                        id="invite-role"
+                        value={role}
+                        onChange={(e) => setRole(e.target.value as MemberRole)}
+                        className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:border-emerald-800"
+                      >
+                        <option value="member">Member</option>
+                        <option value="admin">Admin</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4">
+                    {inviteError ? (
+                      <p role="alert" className="text-xs font-medium text-red-700">
+                        {inviteError}
+                      </p>
+                    ) : (
+                      <span className="text-xs text-slate-500">
+                        Owner ({BOOTSTRAPPED_OWNER_EMAIL}) always has admin access.
+                      </span>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={submittingInvite}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-emerald-900 hover:bg-emerald-950 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" aria-hidden="true" />
+                      Approve Email
+                    </button>
+                  </div>
+                </form>
+
+                <div className="border-t border-slate-100 pt-4">
+                  <p className="text-xs font-medium text-slate-500 mb-2">
+                    Approved Family Invites ({invites.length})
+                  </p>
+                  {invites.length === 0 ? (
+                    <p className="text-sm text-slate-500 py-3">
+                      No additional family emails approved yet. Add your family members above so
+                      they can sign in with Google.
+                    </p>
+                  ) : (
+                    <ul className="divide-y divide-slate-100" data-testid="family-invites-list">
+                      {invites.map((inv) => (
+                        <li
+                          key={inv.id}
+                          className="py-3 flex items-center justify-between gap-4"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-slate-900 truncate">
+                              {inv.label}
+                            </p>
+                            <p className="text-xs font-mono text-slate-500 truncate">
+                              {inv.email} · {inv.role}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onRemoveInvite(inv.id)}
+                            aria-label={`Revoke access for ${inv.label}`}
+                            className="p-1.5 text-slate-400 hover:text-red-700 rounded-md transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                {/* Household Name Setting */}
+                <form
+                  onSubmit={handleSaveHomeName}
+                  className="border-t border-slate-100 pt-4 flex flex-col sm:flex-row sm:items-end gap-3"
+                >
+                  <div className="flex-1">
+                    <label
+                      htmlFor="household-name-input"
+                      className="block text-xs font-medium text-slate-600 mb-1"
+                    >
+                      Household display name
+                    </label>
+                    <input
+                      id="household-name-input"
+                      type="text"
+                      value={homeName}
+                      maxLength={LIMITS.HOUSEHOLD_NAME_MAX}
+                      onChange={(e) => setHomeName(e.target.value)}
+                      className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:border-emerald-800"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingName}
+                    className="px-4 py-2 text-sm font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Save Name
+                  </button>
+                </form>
+              </>
+            ) : (
+              <p className="text-sm text-slate-600">
+                Only the family admin can approve or revoke Google emails for this private hub.
+              </p>
+            )}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
