@@ -749,6 +749,10 @@
           "type": "integer",
           "description": "Number of servings (1 to 30)."
         },
+        "dietaryTags": {
+          "type": "array",
+          "description": "Optional bounded list (max 3) of dietary attributes from ['vegetarian', 'gluten-free', 'dairy-free']."
+        },
         "ingredientsText": {
           "type": "string",
           "minLength": 1,

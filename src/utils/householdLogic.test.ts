@@ -6,10 +6,15 @@ import {
   computeRotatedChores,
   countUnreadNotifications,
   emailToInviteKey,
+  filterFamilyRecipes,
   formatCurrency,
+  formatFirebaseAuthError,
+  formatPrepTimeEstimate,
   getWeekStartIso,
   isNotificationRelevantToUser,
   isSafeRecipeImageUrl,
+  matchesPrepTimeFilter,
+  normalizeDietaryTags,
   parseDollarAmountToCents,
   parseRecipeIngredients,
   serializeRecipeIngredients,
@@ -29,6 +34,7 @@ import type {
   ChoreItem,
   ChoreNotification,
   FamilyMember,
+  FamilyRecipe,
   GroceryItem,
   HouseExpense,
 } from '../types';
@@ -471,3 +477,184 @@ test('live location distance, publish throttling, and validation enforce privacy
   assert.equal(formatAccuracyLabel(24), '±24 m');
   assert.equal(formatAccuracyLabel(1460), '±1.5 km');
 });
+
+test('dietary tag normalization, prep-time estimation filters, and multi-criteria recipe filtering', () => {
+  // Normalization drops unknown tags, deduplicates, and preserves canonical order
+  assert.deepEqual(
+    normalizeDietaryTags(['dairy-free', 'vegetarian', 'dairy-free', 'keto', 42]),
+    ['vegetarian', 'dairy-free']
+  );
+  assert.deepEqual(normalizeDietaryTags(undefined), []);
+
+  // Prep time formatting
+  assert.equal(formatPrepTimeEstimate(15), '15 min');
+  assert.equal(formatPrepTimeEstimate(60), '1h');
+  assert.equal(formatPrepTimeEstimate(75), '1h 15m');
+
+  // Prep time filter boundary checks
+  assert.equal(matchesPrepTimeFilter(20, 'under_20'), true);
+  assert.equal(matchesPrepTimeFilter(21, 'under_20'), false);
+  assert.equal(matchesPrepTimeFilter(30, 'under_30'), true);
+  assert.equal(matchesPrepTimeFilter(31, 'under_30'), false);
+  assert.equal(matchesPrepTimeFilter(45, 'under_45'), true);
+  assert.equal(matchesPrepTimeFilter(46, 'under_45'), false);
+  assert.equal(matchesPrepTimeFilter(45, 'over_45'), false);
+  assert.equal(matchesPrepTimeFilter(46, 'over_45'), true);
+  assert.equal(matchesPrepTimeFilter(120, 'all'), true);
+
+  const sampleRecipes: FamilyRecipe[] = [
+    {
+      id: 'r1',
+      householdId: 'family-home',
+      title: 'Dal Tadka',
+      mealCategory: 'Dinner',
+      prepMinutes: 35,
+      servings: 4,
+      ingredientsText: 'Toor Dal | 1.5 cups | Pantry',
+      stepsText: 'Simmer and temper.',
+      imageUrl: '',
+      dietaryTags: ['vegetarian'],
+      authorUid: 'm1',
+      authorName: 'Maya',
+      createdAtMs: 1,
+      updatedAtMs: 1,
+    },
+    {
+      id: 'r2',
+      householdId: 'family-home',
+      title: 'Crispy Masala Dosa',
+      mealCategory: 'Breakfast',
+      prepMinutes: 25,
+      servings: 4,
+      ingredientsText: 'Dosa Batter | 1 tub | Dairy & Eggs',
+      stepsText: 'Crisp on tawa.',
+      imageUrl: '',
+      dietaryTags: ['vegetarian', 'gluten-free', 'dairy-free'],
+      authorUid: 'm3',
+      authorName: 'Priya',
+      createdAtMs: 2,
+      updatedAtMs: 2,
+    },
+    {
+      id: 'r3',
+      householdId: 'family-home',
+      title: 'Mango Lassi Parfait',
+      mealCategory: 'Dessert',
+      prepMinutes: 15,
+      servings: 4,
+      ingredientsText: 'Mangoes | 3 pcs | Produce',
+      stepsText: 'Blend and chill.',
+      imageUrl: '',
+      dietaryTags: ['vegetarian', 'gluten-free'],
+      authorUid: 'm2',
+      authorName: 'Arjun',
+      createdAtMs: 3,
+      updatedAtMs: 3,
+    },
+    {
+      id: 'r4',
+      householdId: 'family-home',
+      title: 'Slow-Cooked Rajma',
+      mealCategory: 'Dinner',
+      prepMinutes: 65,
+      servings: 6,
+      ingredientsText: 'Kidney Beans | 2 cups | Pantry',
+      stepsText: 'Simmer slowly.',
+      imageUrl: '',
+      dietaryTags: ['vegetarian', 'gluten-free', 'dairy-free'],
+      authorUid: 'm1',
+      authorName: 'Maya',
+      createdAtMs: 4,
+      updatedAtMs: 4,
+    },
+  ];
+
+  // Multi-select dietary badges use AND logic
+  assert.deepEqual(
+    filterFamilyRecipes(sampleRecipes, {
+      category: 'All',
+      dietaryTags: ['gluten-free', 'dairy-free'],
+      prepTime: 'all',
+      searchQuery: '',
+    }).map((r) => r.id),
+    ['r2', 'r4']
+  );
+
+  // Combined dietary + prep time filter
+  assert.deepEqual(
+    filterFamilyRecipes(sampleRecipes, {
+      category: 'All',
+      dietaryTags: ['gluten-free'],
+      prepTime: 'under_20',
+      searchQuery: '',
+    }).map((r) => r.id),
+    ['r3']
+  );
+
+  // Slow cook (45+ min) filter
+  assert.deepEqual(
+    filterFamilyRecipes(sampleRecipes, {
+      category: 'All',
+      dietaryTags: [],
+      prepTime: 'over_45',
+      searchQuery: '',
+    }).map((r) => r.id),
+    ['r4']
+  );
+
+  // Search query matches dietary tag labels too
+  assert.deepEqual(
+    filterFamilyRecipes(sampleRecipes, {
+      category: 'All',
+      dietaryTags: [],
+      prepTime: 'under_30',
+      searchQuery: 'dairy-free',
+    }).map((r) => r.id),
+    ['r2']
+  );
+
+  // validateRecipeInput normalizes dietaryTags
+  const validated = validateRecipeInput({
+    title: 'Quinoa Salad',
+    mealCategory: 'Lunch',
+    prepMinutes: 18,
+    servings: 4,
+    ingredientsText: 'Quinoa | 1 cup | Pantry',
+    stepsText: 'Cook quinoa and toss with herbs.',
+    imageUrl: '',
+    dietaryTags: ['dairy-free', 'vegetarian'],
+  });
+  assert.equal(validated.ok, true);
+  if (validated.ok) {
+    assert.deepEqual(validated.data.dietaryTags, ['vegetarian', 'dairy-free']);
+  }
+});
+
+test('formatFirebaseAuthError distinguishes unauthorized domains, popup blocking, and dismissal', () => {
+  const unauth = formatFirebaseAuthError(
+    { code: 'auth/unauthorized-domain', message: 'Firebase: Error (auth/unauthorized-domain).' },
+    'mchaitanya.vercel.app'
+  );
+  assert.equal(unauth.code, 'auth/unauthorized-domain');
+  assert.equal(unauth.shouldFallbackToRedirect, false);
+  assert.match(unauth.message ?? '', /mchaitanya\.vercel\.app/);
+  assert.match(unauth.message ?? '', /Authorized domains/);
+
+  const blocked = formatFirebaseAuthError(
+    new Error('Firebase: Error (auth/popup-blocked).'),
+    'mchaitanya.vercel.app'
+  );
+  assert.equal(blocked.code, 'auth/popup-blocked');
+  assert.equal(blocked.shouldFallbackToRedirect, true);
+  assert.match(blocked.message ?? '', /blocked/i);
+
+  const closed = formatFirebaseAuthError({ code: 'auth/popup-closed-by-user' });
+  assert.equal(closed.message, null);
+  assert.equal(closed.shouldFallbackToRedirect, false);
+
+  const network = formatFirebaseAuthError({ code: 'auth/network-request-failed' });
+  assert.equal(network.code, 'auth/network-request-failed');
+  assert.match(network.message ?? '', /Network error/i);
+});
+
+

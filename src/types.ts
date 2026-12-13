@@ -152,6 +152,8 @@ export type SharedAttachmentType =
   | 'location';
 
 export type RecipeCategory = 'Breakfast' | 'Lunch' | 'Dinner' | 'Snack' | 'Dessert';
+export type DietaryTag = 'vegetarian' | 'gluten-free' | 'dairy-free';
+export type PrepTimeFilter = 'all' | 'under_20' | 'under_30' | 'under_45' | 'over_45';
 export type MealSlot = 'Breakfast' | 'Lunch' | 'Dinner';
 export type Weekday = 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat' | 'Sun';
 
@@ -168,6 +170,7 @@ export interface FamilyRecipe {
   mealCategory: RecipeCategory;
   prepMinutes: number;
   servings: number;
+  dietaryTags: DietaryTag[];
   ingredientsText: string;
   stepsText: string;
   imageUrl: string;

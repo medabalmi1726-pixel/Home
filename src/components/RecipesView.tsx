@@ -7,24 +7,30 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Leaf,
   Loader2,
+  MilkOff,
   Plus,
+  RotateCcw,
   Search,
   Send,
   ShoppingBasket,
   Trash2,
   Users,
   UtensilsCrossed,
+  WheatOff,
   X,
 } from 'lucide-react';
 import { resolveRecipeImageUrl, STARTER_DISH_GALLERY } from '../data/recipeAssets';
 import type {
+  DietaryTag,
   FamilyMember,
   FamilyRecipe,
   GroceryCategory,
   GroceryItem,
   MealPlanEntry,
   MealSlot,
+  PrepTimeFilter,
   RecipeCategory,
   RecipeIngredient,
   Weekday,
@@ -32,11 +38,17 @@ import type {
 import {
   addDaysIso,
   computeMissingIngredientsForGroceries,
+  DIETARY_TAG_LABELS,
+  DIETARY_TAGS,
+  filterFamilyRecipes,
+  formatPrepTimeEstimate,
   formatWeekRange,
   getWeekStartIso,
   GROCERY_CATEGORIES,
   MEAL_SLOTS,
+  normalizeDietaryTags,
   parseRecipeIngredients,
+  PREP_TIME_FILTERS,
   RECIPE_CATEGORIES,
   serializeRecipeIngredients,
   validateMealPlanInput,
@@ -61,6 +73,7 @@ interface RecipesViewProps {
     ingredientsText: string;
     stepsText: string;
     imageUrl: string;
+    dietaryTags: DietaryTag[];
   }) => Promise<void>;
   onUpdateRecipePhoto: (recipeId: string, imageUrl: string) => Promise<void>;
   onDeleteRecipe: (recipeId: string) => Promise<void>;
@@ -89,6 +102,47 @@ interface DraftIngredientRow {
   category: GroceryCategory;
 }
 
+const DIETARY_BADGE_META: Record<
+  DietaryTag,
+  {
+    icon: typeof Leaf;
+    activeFilterClass: string;
+    inactiveFilterClass: string;
+    cardBadgeClass: string;
+    activeCardBadgeClass: string;
+    iconInactiveClass: string;
+  }
+> = {
+  vegetarian: {
+    icon: Leaf,
+    activeFilterClass: 'bg-emerald-900 text-white border-emerald-900',
+    inactiveFilterClass:
+      'bg-white text-slate-700 border-slate-200 hover:border-emerald-300 hover:text-emerald-900',
+    cardBadgeClass:
+      'bg-emerald-50 text-emerald-900 border-emerald-200/80 hover:bg-emerald-100',
+    activeCardBadgeClass: 'bg-emerald-900 text-white border-emerald-900',
+    iconInactiveClass: 'text-emerald-700',
+  },
+  'gluten-free': {
+    icon: WheatOff,
+    activeFilterClass: 'bg-amber-800 text-white border-amber-800',
+    inactiveFilterClass:
+      'bg-white text-slate-700 border-slate-200 hover:border-amber-300 hover:text-amber-900',
+    cardBadgeClass: 'bg-amber-50 text-amber-900 border-amber-200/80 hover:bg-amber-100',
+    activeCardBadgeClass: 'bg-amber-800 text-white border-amber-800',
+    iconInactiveClass: 'text-amber-700',
+  },
+  'dairy-free': {
+    icon: MilkOff,
+    activeFilterClass: 'bg-sky-900 text-white border-sky-900',
+    inactiveFilterClass:
+      'bg-white text-slate-700 border-slate-200 hover:border-sky-300 hover:text-sky-900',
+    cardBadgeClass: 'bg-sky-50 text-sky-900 border-sky-200/80 hover:bg-sky-100',
+    activeCardBadgeClass: 'bg-sky-900 text-white border-sky-900',
+    iconInactiveClass: 'text-sky-700',
+  },
+};
+
 export function RecipesView({
   previewMode,
   currentUid,
@@ -108,6 +162,8 @@ export function RecipesView({
 }: RecipesViewProps) {
   const [viewMode, setViewMode] = useState<'book' | 'planner'>('book');
   const [categoryFilter, setCategoryFilter] = useState<'All' | RecipeCategory>('All');
+  const [selectedDietaryTags, setSelectedDietaryTags] = useState<DietaryTag[]>([]);
+  const [prepTimeFilter, setPrepTimeFilter] = useState<PrepTimeFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedStepsId, setExpandedStepsId] = useState<string | null>(null);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
@@ -121,6 +177,7 @@ export function RecipesView({
   const [newCategory, setNewCategory] = useState<RecipeCategory>('Dinner');
   const [newPrepMinutes, setNewPrepMinutes] = useState('30');
   const [newServings, setNewServings] = useState('4');
+  const [newDietaryTags, setNewDietaryTags] = useState<DietaryTag[]>([]);
   const [newStepsText, setNewStepsText] = useState('');
   const [newImageUrl, setNewImageUrl] = useState('');
   const [newPhotoUploading, setNewPhotoUploading] = useState(false);
@@ -147,18 +204,61 @@ export function RecipesView({
   const pendingPhotoRecipeIdRef = useRef<string | null>(null);
   const modalPhotoInputRef = useRef<HTMLInputElement | null>(null);
 
-  const filteredRecipes = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return recipes.filter((r) => {
-      if (categoryFilter !== 'All' && r.mealCategory !== categoryFilter) return false;
-      if (!q) return true;
-      return (
-        r.title.toLowerCase().includes(q) ||
-        r.ingredientsText.toLowerCase().includes(q) ||
-        r.authorName.toLowerCase().includes(q)
-      );
+  const toggleDietaryFilter = (tag: DietaryTag) => {
+    setSelectedDietaryTags((prev) =>
+      prev.includes(tag) ? prev.filter((item) => item !== tag) : [...prev, tag]
+    );
+  };
+
+  const toggleNewRecipeDietaryTag = (tag: DietaryTag) => {
+    setNewDietaryTags((prev) =>
+      prev.includes(tag) ? prev.filter((item) => item !== tag) : [...prev, tag]
+    );
+  };
+
+  const clearAllFilters = () => {
+    setCategoryFilter('All');
+    setSelectedDietaryTags([]);
+    setPrepTimeFilter('all');
+    setSearchQuery('');
+  };
+
+  const hasActiveFilters =
+    categoryFilter !== 'All' ||
+    selectedDietaryTags.length > 0 ||
+    prepTimeFilter !== 'all' ||
+    searchQuery.trim().length > 0;
+
+  const filteredRecipes = useMemo(
+    () =>
+      filterFamilyRecipes(recipes, {
+        category: categoryFilter,
+        dietaryTags: selectedDietaryTags,
+        prepTime: prepTimeFilter,
+        searchQuery,
+      }),
+    [recipes, categoryFilter, selectedDietaryTags, prepTimeFilter, searchQuery]
+  );
+
+  const dietaryTagCounts = useMemo(() => {
+    const baseMatches = filterFamilyRecipes(recipes, {
+      category: categoryFilter,
+      dietaryTags: [],
+      prepTime: prepTimeFilter,
+      searchQuery,
     });
-  }, [recipes, categoryFilter, searchQuery]);
+    const counts: Record<DietaryTag, number> = {
+      vegetarian: 0,
+      'gluten-free': 0,
+      'dairy-free': 0,
+    };
+    for (const rec of baseMatches) {
+      for (const tag of normalizeDietaryTags(rec.dietaryTags)) {
+        counts[tag] += 1;
+      }
+    }
+    return counts;
+  }, [recipes, categoryFilter, prepTimeFilter, searchQuery]);
 
   const weekMeals = useMemo(
     () => mealPlans.filter((m) => m.weekStart === activeWeekStart),
@@ -264,6 +364,7 @@ export function RecipesView({
         ingredientsText,
         stepsText: newStepsText,
         imageUrl: newImageUrl,
+        dietaryTags: newDietaryTags,
       },
       previewMode
     );
@@ -281,6 +382,7 @@ export function RecipesView({
       setNewCategory('Dinner');
       setNewPrepMinutes('30');
       setNewServings('4');
+      setNewDietaryTags([]);
       setNewStepsText('');
       setNewImageUrl('');
       setDraftIngredients([{ name: '', quantity: '1', category: 'Produce' }]);
@@ -417,56 +519,176 @@ export function RecipesView({
       {viewMode === 'book' ? (
         <>
           {/* Filter & Search Toolbar */}
-          <section className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filter recipes by meal">
-              {(['All', ...RECIPE_CATEGORIES] as const).map((cat) => {
-                const active = categoryFilter === cat;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setCategoryFilter(cat)}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
-                      active
-                        ? 'bg-emerald-900 text-white border-emerald-900'
-                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:text-slate-900'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                );
-              })}
+          <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+            {/* Row 1: Meal Category Tabs + Search */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div
+                className="flex flex-wrap items-center gap-1.5"
+                role="tablist"
+                aria-label="Filter recipes by meal"
+              >
+                {(['All', ...RECIPE_CATEGORIES] as const).map((cat) => {
+                  const active = categoryFilter === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setCategoryFilter(cat)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        active
+                          ? 'bg-emerald-900 text-white border-emerald-900'
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:text-slate-900'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="relative w-full md:w-72">
+                <label htmlFor="recipe-book-search" className="sr-only">
+                  Search recipes, ingredients, or dietary tags
+                </label>
+                <Search
+                  className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  id="recipe-book-search"
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search dish, ingredient, or diet..."
+                  className="w-full pl-9 pr-3 py-2 text-xs text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-emerald-800 placeholder:text-slate-400"
+                />
+              </div>
             </div>
 
-            <div className="relative w-full md:w-72">
-              <label htmlFor="recipe-book-search" className="sr-only">
-                Search recipes or ingredients
-              </label>
-              <Search
-                className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
-              <input
-                id="recipe-book-search"
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filter by dish or ingredient..."
-                className="w-full pl-9 pr-3 py-2 text-xs text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-emerald-800 placeholder:text-slate-400"
-              />
+            {/* Row 2: Dietary Filter Badges + Prep-Time Estimation Filters */}
+            <div className="pt-3 border-t border-slate-100 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+              {/* Dietary Filter Badges */}
+              <div
+                className="flex flex-wrap items-center gap-2"
+                role="group"
+                aria-label="Filter recipes by dietary preference"
+              >
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mr-0.5">
+                  Dietary
+                </span>
+                {DIETARY_TAGS.map((tag) => {
+                  const active = selectedDietaryTags.includes(tag);
+                  const meta = DIETARY_BADGE_META[tag];
+                  const Icon = meta.icon;
+                  const count = dietaryTagCounts[tag];
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => toggleDietaryFilter(tag)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        active ? meta.activeFilterClass : meta.inactiveFilterClass
+                      }`}
+                    >
+                      <Icon
+                        className={`w-3.5 h-3.5 ${active ? 'text-white' : meta.iconInactiveClass}`}
+                        aria-hidden="true"
+                      />
+                      <span>{DIETARY_TAG_LABELS[tag]}</span>
+                      <span
+                        className={`font-mono tabular-nums text-[11px] ${
+                          active ? 'text-white/85' : 'text-slate-400'
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Prep-Time Estimation Filter */}
+              <div
+                className="flex flex-wrap items-center gap-2"
+                role="group"
+                aria-label="Filter recipes by prep time estimate"
+              >
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <Clock className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                  <span>Prep time</span>
+                </span>
+                <div className="inline-flex flex-wrap items-center bg-slate-50 border border-slate-200 rounded-lg p-0.5 gap-0.5">
+                  {PREP_TIME_FILTERS.map((option) => {
+                    const active = prepTimeFilter === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        aria-pressed={active}
+                        title={option.label}
+                        onClick={() => setPrepTimeFilter(option.id)}
+                        className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 tabular-nums cursor-pointer ${
+                          active
+                            ? 'bg-emerald-900 text-white shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                        }`}
+                      >
+                        {option.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
+
+            {/* Active Filter Summary */}
+            {hasActiveFilters && (
+              <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <p className="text-slate-600">
+                  Showing{' '}
+                  <span className="font-mono font-semibold tabular-nums text-slate-900">
+                    {filteredRecipes.length}
+                  </span>{' '}
+                  of{' '}
+                  <span className="font-mono tabular-nums text-slate-700">{recipes.length}</span>{' '}
+                  recipes
+                </p>
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-900 hover:text-emerald-950 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Clear filters</span>
+                </button>
+              </div>
+            )}
           </section>
 
           {/* Recipe Cards Grid */}
           {filteredRecipes.length === 0 ? (
-            <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-2">
+            <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3">
               <UtensilsCrossed className="w-6 h-6 text-slate-400 mx-auto" aria-hidden="true" />
-              <p className="text-sm font-medium text-slate-800">No recipes match this filter</p>
-              <p className="text-xs text-slate-500">
-                Try switching categories or add a new family recipe with your own dish photo.
-              </p>
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-slate-800">No recipes match this filter</p>
+                <p className="text-xs text-slate-500">
+                  Try widening your prep-time estimate, adjusting dietary badges, or adding a new
+                  family recipe.
+                </p>
+              </div>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Reset filters</span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -476,6 +698,7 @@ export function RecipesView({
                   ingredients,
                   groceries
                 );
+                const recipeDietaryTags = normalizeDietaryTags(recipe.dietaryTags);
                 const resolvedImg = resolveRecipeImageUrl(recipe.imageUrl);
                 const showPhoto = Boolean(resolvedImg) && !brokenImages[recipe.id];
                 const canDelete = isAdmin || recipe.authorUid === currentUid;
@@ -529,10 +752,12 @@ export function RecipesView({
                     <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
                       <div className="space-y-3">
                         <div className="flex items-start justify-between gap-3">
-                          <div>
+                          <div className="min-w-0">
                             <p className="text-xs text-slate-500 font-medium">
                               {recipe.mealCategory} ·{' '}
-                              <span className="font-mono tabular-nums">{recipe.prepMinutes}m</span>{' '}
+                              <span className="font-mono tabular-nums text-slate-700">
+                                {formatPrepTimeEstimate(recipe.prepMinutes)}
+                              </span>{' '}
                               ·{' '}
                               <span className="font-mono tabular-nums">
                                 {recipe.servings} servings
@@ -542,6 +767,30 @@ export function RecipesView({
                             <h3 className="font-display text-lg font-bold text-slate-900 mt-1 leading-snug">
                               {recipe.title}
                             </h3>
+                            {recipeDietaryTags.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                                {recipeDietaryTags.map((tag) => {
+                                  const meta = DIETARY_BADGE_META[tag];
+                                  const Icon = meta.icon;
+                                  const isSelected = selectedDietaryTags.includes(tag);
+                                  return (
+                                    <button
+                                      key={tag}
+                                      type="button"
+                                      aria-pressed={isSelected}
+                                      onClick={() => toggleDietaryFilter(tag)}
+                                      title={`Filter by ${DIETARY_TAG_LABELS[tag]}`}
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                                        isSelected ? meta.activeCardBadgeClass : meta.cardBadgeClass
+                                      }`}
+                                    >
+                                      <Icon className="w-3 h-3" aria-hidden="true" />
+                                      <span>{DIETARY_TAG_LABELS[tag]}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </div>
 
                           {canDelete && (
@@ -747,6 +996,12 @@ export function RecipesView({
                 <div className="lg:col-span-10 grid grid-cols-1 sm:grid-cols-3 gap-3">
                   {MEAL_SLOTS.map((slot) => {
                     const entry = mealBySlotKey[`${day}_${slot}`];
+                    const linkedRecipe = entry?.recipeId
+                      ? recipes.find((r) => r.id === entry.recipeId)
+                      : undefined;
+                    const linkedDietaryTags = linkedRecipe
+                      ? normalizeDietaryTags(linkedRecipe.dietaryTags)
+                      : [];
                     const resolved = entry ? resolveRecipeImageUrl(entry.recipeImageUrl) : '';
                     return (
                       <div
@@ -789,13 +1044,37 @@ export function RecipesView({
                                   {entry.recipeTitle}
                                 </p>
                                 <p className="text-[11px] text-slate-500 mt-0.5">
-                                  Cook: {entry.assignedCookName} ·{' '}
+                                  Cook: {entry.assignedCookName}
+                                  {linkedRecipe && (
+                                    <>
+                                      {' · '}
+                                      <span className="font-mono tabular-nums text-slate-700">
+                                        {formatPrepTimeEstimate(linkedRecipe.prepMinutes)}
+                                      </span>
+                                    </>
+                                  )}{' '}
+                                  ·{' '}
                                   <span className="font-mono tabular-nums">
                                     {entry.servings} serv
                                   </span>
                                 </p>
                               </div>
                             </div>
+                            {linkedDietaryTags.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1">
+                                {linkedDietaryTags.map((tag) => {
+                                  const meta = DIETARY_BADGE_META[tag];
+                                  return (
+                                    <span
+                                      key={tag}
+                                      className={`inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded border ${meta.cardBadgeClass}`}
+                                    >
+                                      {DIETARY_TAG_LABELS[tag]}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
                             {entry.notes && (
                               <p className="text-[11px] text-slate-500 truncate">{entry.notes}</p>
                             )}
@@ -918,6 +1197,39 @@ export function RecipesView({
                       className="w-full px-3 py-2 text-sm font-mono tabular-nums text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-emerald-800"
                     />
                   </div>
+                </div>
+              </div>
+
+              {/* Dietary Badges Selector */}
+              <div className="space-y-2 pt-1">
+                <p className="text-xs font-medium text-slate-700">Dietary Badges (Optional)</p>
+                <div
+                  className="flex flex-wrap items-center gap-2"
+                  role="group"
+                  aria-label="Select dietary badges for this recipe"
+                >
+                  {DIETARY_TAGS.map((tag) => {
+                    const active = newDietaryTags.includes(tag);
+                    const meta = DIETARY_BADGE_META[tag];
+                    const Icon = meta.icon;
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => toggleNewRecipeDietaryTag(tag)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                          active ? meta.activeFilterClass : meta.inactiveFilterClass
+                        }`}
+                      >
+                        <Icon
+                          className={`w-3.5 h-3.5 ${active ? 'text-white' : meta.iconInactiveClass}`}
+                          aria-hidden="true"
+                        />
+                        <span>{DIETARY_TAG_LABELS[tag]}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1187,7 +1499,7 @@ export function RecipesView({
                   <option value="">Custom meal (type below)</option>
                   {recipes.map((rec) => (
                     <option key={rec.id} value={rec.id}>
-                      {rec.title} ({rec.mealCategory})
+                      {rec.title} ({rec.mealCategory} · {formatPrepTimeEstimate(rec.prepMinutes)})
                     </option>
                   ))}
                 </select>

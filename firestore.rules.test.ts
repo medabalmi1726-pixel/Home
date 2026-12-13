@@ -66,3 +66,10 @@ test('LiveLocation subcollection enforces owner-only writes and valid coordinate
   assert.ok(rulesContent.includes('data.accuracyMeters <= 50000'));
   assert.ok(rulesContent.includes('request.auth.uid == memberUid'));
 });
+
+test('FamilyRecipe enforces bounded dietaryTags allowlist', () => {
+  assert.ok(rulesContent.includes('function isBoundedDietaryTags(arr)'));
+  assert.ok(rulesContent.includes("arr.hasOnly(['vegetarian', 'gluten-free', 'dairy-free'])"));
+  assert.ok(rulesContent.includes('arr.size() <= 3'));
+});
+

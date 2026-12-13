@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -36,6 +43,7 @@ import type {
   ChoreNotification,
   ChoreRoom,
   DayOfWeek,
+  DietaryTag,
   ExpenseCategory,
   FamilyInvite,
   FamilyMember,
@@ -60,12 +68,14 @@ import {
   computeMissingIngredientsForGroceries,
   computeRotatedChores,
   emailToInviteKey,
+  formatFirebaseAuthError,
   generateSafeId,
   getMonthKey,
   getWeekStartIso,
   HOUSEHOLD_ID,
   isNotificationRelevantToUser,
   LIMITS,
+  normalizeDietaryTags,
   normalizeEmail,
   pickAvatarColor,
   shouldPublishLiveLocationUpdate,
@@ -238,6 +248,14 @@ export function useHouseholdHub() {
   // Firebase Auth & Private Family Access Verification
   useEffect(() => {
     if (previewMode) return;
+
+    void getRedirectResult(auth).catch((err: unknown) => {
+      console.error('Google redirect sign-in error:', err);
+      const parsed = formatFirebaseAuthError(err, window.location.hostname);
+      if (parsed.message) {
+        setAuthError(parsed.message);
+      }
+    });
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
@@ -725,6 +743,7 @@ export function useHouseholdHub() {
                 ingredientsText: d.ingredientsText || '',
                 stepsText: d.stepsText || '',
                 imageUrl: d.imageUrl || '',
+                dietaryTags: normalizeDietaryTags(d.dietaryTags),
                 authorUid: d.authorUid,
                 authorName: d.authorName,
                 createdAtMs: tsToMs(d.createdAt),
@@ -834,9 +853,27 @@ export function useHouseholdHub() {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthError('Sign-in did not complete. Please allow popups and try again.');
+      console.error('Google sign-in error:', err);
+      const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+      const parsed = formatFirebaseAuthError(err, hostname);
+      const isTopLevelWindow = typeof window !== 'undefined' && window.self === window.top;
+
+      if (parsed.shouldFallbackToRedirect && isTopLevelWindow) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr: unknown) {
+          console.error('Google redirect fallback error:', redirectErr);
+          const redirectParsed = formatFirebaseAuthError(redirectErr, hostname);
+          if (redirectParsed.message) {
+            setAuthError(redirectParsed.message);
+          }
+          return;
+        }
+      }
+
+      if (parsed.message) {
+        setAuthError(parsed.message);
       }
     } finally {
       setAuthBusy(false);
@@ -1953,10 +1990,12 @@ export function useHouseholdHub() {
       ingredientsText: string;
       stepsText: string;
       imageUrl: string;
+      dietaryTags?: DietaryTag[];
     }) => {
       if (!activeUser) return;
       const recipeId = generateSafeId('rec');
       const now = Date.now();
+      const dietaryTags = normalizeDietaryTags(input.dietaryTags ?? []);
 
       if (previewMode) {
         setRecipes((prev) => [
@@ -1970,6 +2009,7 @@ export function useHouseholdHub() {
             ingredientsText: input.ingredientsText,
             stepsText: input.stepsText,
             imageUrl: input.imageUrl,
+            dietaryTags,
             authorUid: activeUser.uid,
             authorName: activeUser.displayName,
             createdAtMs: now,
@@ -1992,6 +2032,7 @@ export function useHouseholdHub() {
           ingredientsText: input.ingredientsText,
           stepsText: input.stepsText,
           imageUrl: input.imageUrl,
+          dietaryTags,
           authorUid: activeUser.uid,
           authorName: activeUser.displayName,
           createdAt: serverTimestamp(),

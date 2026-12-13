@@ -5,13 +5,16 @@ import type {
   ChoreNotification,
   ChoreRoom,
   DayOfWeek,
+  DietaryTag,
   ExpenseCategory,
   FamilyMember,
+  FamilyRecipe,
   GroceryCategory,
   GroceryItem,
   HouseExpense,
   MealSlot,
   MonthlyExpenseSummary,
+  PrepTimeFilter,
   RecipeCategory,
   RecipeIngredient,
   SharedAttachmentType,
@@ -65,6 +68,26 @@ export const RECIPE_CATEGORIES: RecipeCategory[] = [
   'Dinner',
   'Snack',
   'Dessert',
+];
+
+export const DIETARY_TAGS: DietaryTag[] = ['vegetarian', 'gluten-free', 'dairy-free'];
+
+export const DIETARY_TAG_LABELS: Record<DietaryTag, string> = {
+  vegetarian: 'Vegetarian',
+  'gluten-free': 'Gluten-Free',
+  'dairy-free': 'Dairy-Free',
+};
+
+export const PREP_TIME_FILTERS: {
+  id: PrepTimeFilter;
+  label: string;
+  shortLabel: string;
+}[] = [
+  { id: 'all', label: 'Any prep time', shortLabel: 'Any time' },
+  { id: 'under_20', label: 'Quick (≤ 20 min)', shortLabel: '≤ 20 min' },
+  { id: 'under_30', label: 'Weeknight (≤ 30 min)', shortLabel: '≤ 30 min' },
+  { id: 'under_45', label: 'Standard (≤ 45 min)', shortLabel: '≤ 45 min' },
+  { id: 'over_45', label: 'Slow cook (45+ min)', shortLabel: '45+ min' },
 ];
 
 export const MEAL_SLOTS: MealSlot[] = ['Breakfast', 'Lunch', 'Dinner'];
@@ -693,6 +716,85 @@ export function computeMissingIngredientsForGroceries(
   return missing;
 }
 
+export function normalizeDietaryTags(tags?: unknown): DietaryTag[] {
+  if (!Array.isArray(tags)) return [];
+  const validSet = new Set<DietaryTag>();
+  for (const raw of tags) {
+    if (typeof raw === 'string' && (DIETARY_TAGS as string[]).includes(raw)) {
+      validSet.add(raw as DietaryTag);
+    }
+  }
+  return DIETARY_TAGS.filter((tag) => validSet.has(tag));
+}
+
+export function formatPrepTimeEstimate(minutes: number): string {
+  const safeMin = Math.max(1, Math.round(Number(minutes) || 0));
+  if (safeMin < 60) return `${safeMin} min`;
+  const hrs = Math.floor(safeMin / 60);
+  const rem = safeMin % 60;
+  return rem === 0 ? `${hrs}h` : `${hrs}h ${rem}m`;
+}
+
+export function matchesPrepTimeFilter(prepMinutes: number, filter: PrepTimeFilter): boolean {
+  const safeMin = Math.max(0, Number(prepMinutes) || 0);
+  switch (filter) {
+    case 'all':
+      return true;
+    case 'under_20':
+      return safeMin <= 20;
+    case 'under_30':
+      return safeMin <= 30;
+    case 'under_45':
+      return safeMin <= 45;
+    case 'over_45':
+      return safeMin > 45;
+    default:
+      return true;
+  }
+}
+
+export function filterFamilyRecipes(
+  recipes: FamilyRecipe[],
+  filters: {
+    category: 'All' | RecipeCategory;
+    dietaryTags: DietaryTag[];
+    prepTime: PrepTimeFilter;
+    searchQuery: string;
+  }
+): FamilyRecipe[] {
+  const q = filters.searchQuery.trim().toLowerCase();
+  const requiredTags = normalizeDietaryTags(filters.dietaryTags);
+
+  return recipes.filter((recipe) => {
+    if (filters.category !== 'All' && recipe.mealCategory !== filters.category) {
+      return false;
+    }
+
+    const recipeTags = normalizeDietaryTags(recipe.dietaryTags);
+    if (requiredTags.length > 0 && !requiredTags.every((tag) => recipeTags.includes(tag))) {
+      return false;
+    }
+
+    if (!matchesPrepTimeFilter(recipe.prepMinutes, filters.prepTime)) {
+      return false;
+    }
+
+    if (!q) return true;
+
+    const dietaryText = recipeTags
+      .map((tag) => `${tag} ${DIETARY_TAG_LABELS[tag]}`)
+      .join(' ')
+      .toLowerCase();
+
+    return (
+      recipe.title.toLowerCase().includes(q) ||
+      recipe.ingredientsText.toLowerCase().includes(q) ||
+      recipe.authorName.toLowerCase().includes(q) ||
+      dietaryText.includes(q)
+    );
+  });
+}
+
 export function validateRecipeInput(
   input: {
     title: string;
@@ -702,6 +804,7 @@ export function validateRecipeInput(
     ingredientsText: string;
     stepsText: string;
     imageUrl: string;
+    dietaryTags?: DietaryTag[];
   },
   allowBlobForPreview = false
 ):
@@ -715,6 +818,7 @@ export function validateRecipeInput(
         ingredientsText: string;
         stepsText: string;
         imageUrl: string;
+        dietaryTags: DietaryTag[];
       };
     }
   | { ok: false; error: string } {
@@ -724,6 +828,7 @@ export function validateRecipeInput(
   const imageUrl = input.imageUrl.trim();
   const prepMinutes = Math.round(Number(input.prepMinutes));
   const servings = Math.round(Number(input.servings));
+  const dietaryTags = normalizeDietaryTags(input.dietaryTags ?? []);
 
   if (!title) return { ok: false, error: 'Enter a recipe title.' };
   if (title.length > LIMITS.RECIPE_TITLE_MAX) {
@@ -771,6 +876,7 @@ export function validateRecipeInput(
       ingredientsText,
       stepsText,
       imageUrl,
+      dietaryTags,
     },
   };
 }
@@ -953,3 +1059,77 @@ export function validateLiveLocationInput(input: {
     },
   };
 }
+
+// =============================================================================
+// Firebase Auth Error Classification (Popup vs Domain Authorization)
+// =============================================================================
+
+export interface FormattedAuthError {
+  code: string;
+  message: string | null;
+  shouldFallbackToRedirect: boolean;
+}
+
+export function formatFirebaseAuthError(
+  error: unknown,
+  hostname?: string
+): FormattedAuthError {
+  const rawCode =
+    typeof error === 'object' && error !== null && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
+      ? (error as { code: string }).code
+      : '';
+  const rawMessage = error instanceof Error ? error.message : String(error ?? '');
+  const extractedCode =
+    rawCode || rawMessage.match(/\((auth\/[a-z0-9-]+)\)/i)?.[1] || '';
+  const code = extractedCode.toLowerCase();
+  const host = (hostname ?? '').trim();
+
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return { code, message: null, shouldFallbackToRedirect: false };
+  }
+
+  if (code === 'auth/unauthorized-domain') {
+    const domainLabel = host ? `"${host}"` : 'This domain';
+    return {
+      code,
+      message: `${domainLabel} is not authorized in Firebase Authentication. Add it under Firebase Console → Authentication → Settings → Authorized domains, then try again.`,
+      shouldFallbackToRedirect: false,
+    };
+  }
+
+  if (
+    code === 'auth/popup-blocked' ||
+    code === 'auth/operation-not-supported-in-this-environment'
+  ) {
+    return {
+      code,
+      message: 'Your browser blocked the Google sign-in popup. Allow popups for this site and try again.',
+      shouldFallbackToRedirect: true,
+    };
+  }
+
+  if (code === 'auth/network-request-failed') {
+    return {
+      code,
+      message: 'Network error while connecting to Google sign-in. Check your connection and try again.',
+      shouldFallbackToRedirect: false,
+    };
+  }
+
+  if (code === 'auth/operation-not-allowed') {
+    return {
+      code,
+      message: 'Google sign-in is not enabled in Firebase Authentication settings.',
+      shouldFallbackToRedirect: false,
+    };
+  }
+
+  return {
+    code: code || 'auth/unknown',
+    message: code
+      ? `Sign-in failed (${code}). Please try again.`
+      : 'Sign-in did not complete. Please try again.',
+    shouldFallbackToRedirect: false,
+  };
+}
+
