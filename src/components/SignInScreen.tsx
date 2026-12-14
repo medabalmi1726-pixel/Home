@@ -13,47 +13,55 @@ export function SignInScreen({ onSignIn, busy, error }: SignInScreenProps) {
   const [imgFailed, setImgFailed] = useState(false);
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      <header className="w-full max-w-6xl mx-auto px-6 py-5 flex items-center justify-between gap-8">
-        <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-          Hearth
-        </span>
-        <span className="text-xs text-slate-500 whitespace-nowrap shrink-0">
+    <div className="min-h-screen bg-[#f6f8fa] flex flex-col">
+      <header className="w-full max-w-6xl mx-auto px-4 sm:px-6 py-5 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-2.5">
+          <span
+            aria-hidden="true"
+            className="w-7 h-7 rounded-lg bg-emerald-900 text-white font-display font-bold text-sm flex items-center justify-center shadow-2xs shrink-0"
+          >
+            H
+          </span>
+          <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+            Hearth
+          </span>
+        </div>
+        <span className="text-xs font-medium text-slate-500 whitespace-nowrap shrink-0">
           Private Family Workspace
         </span>
       </header>
 
-      <main className="flex-1 flex items-center justify-center px-6 py-8">
-        <div className="w-full max-w-5xl bg-white border border-slate-200 rounded-xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
-          <div className="lg:col-span-6 p-8 sm:p-12 flex flex-col justify-between">
+      <main className="flex-1 flex items-center justify-center px-4 sm:px-6 py-6 sm:py-10">
+        <div className="w-full max-w-5xl bg-white border border-slate-200/95 rounded-2xl shadow-[0_14px_38px_-14px_rgba(15,23,42,0.08)] overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch animate-hearth-view">
+          <div className="lg:col-span-6 p-6 sm:p-10 lg:p-12 flex flex-col justify-between gap-8">
             <div>
-              <p className="text-xs font-medium text-emerald-900 mb-3">
+              <p className="text-xs font-semibold uppercase tracking-wider text-emerald-900 mb-3">
                 Invite-only family hub
               </p>
-              <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 leading-tight mb-4 [text-wrap:balance]">
+              <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-slate-900 leading-[1.15] mb-4 [text-wrap:balance]">
                 One shared home for groceries, chores, expenses, and house notes.
               </h1>
-              <p className="text-sm sm:text-base text-slate-600 leading-relaxed mb-8">
+              <p className="text-sm sm:text-base text-slate-600 leading-relaxed mb-7">
                 Built strictly for our family. Sign in with an approved Google account to
                 collaborate in real time—even on slow connections.
               </p>
 
-              <div className="space-y-3 border-t border-slate-100 pt-6 mb-8 text-sm text-slate-700">
-                <div className="flex items-baseline justify-between gap-4">
+              <div className="divide-y divide-slate-100 border-t border-b border-slate-100 text-sm text-slate-700">
+                <div className="py-3 flex items-baseline justify-between gap-4">
                   <span className="font-medium text-slate-900">Shared Grocery List</span>
-                  <span className="text-xs text-slate-500">Live aisle checklist</span>
+                  <span className="text-xs text-slate-500 text-right">Live aisle checklist</span>
                 </div>
-                <div className="flex items-baseline justify-between gap-4">
+                <div className="py-3 flex items-baseline justify-between gap-4">
                   <span className="font-medium text-slate-900">Rotating Weekly Chores</span>
-                  <span className="text-xs text-slate-500">One-tap rotation &amp; alerts</span>
+                  <span className="text-xs text-slate-500 text-right">One-tap rotation &amp; alerts</span>
                 </div>
-                <div className="flex items-baseline justify-between gap-4">
+                <div className="py-3 flex items-baseline justify-between gap-4">
                   <span className="font-medium text-slate-900">Monthly House Expenses</span>
-                  <span className="text-xs text-slate-500">Per-member spend summary</span>
+                  <span className="text-xs text-slate-500 text-right">Per-member spend summary</span>
                 </div>
-                <div className="flex items-baseline justify-between gap-4">
+                <div className="py-3 flex items-baseline justify-between gap-4">
                   <span className="font-medium text-slate-900">House Announcements</span>
-                  <span className="text-xs text-slate-500">Pinned family notices</span>
+                  <span className="text-xs text-slate-500 text-right">Pinned family notices</span>
                 </div>
               </div>
             </div>
@@ -72,7 +80,7 @@ export function SignInScreen({ onSignIn, busy, error }: SignInScreenProps) {
                 type="button"
                 onClick={onSignIn}
                 disabled={busy}
-                className="w-full inline-flex items-center justify-center gap-3 px-5 py-3 text-sm font-semibold text-white bg-emerald-900 hover:bg-emerald-950 disabled:opacity-60 rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-900"
+                className="w-full inline-flex items-center justify-center gap-3 px-5 py-3 text-sm font-semibold text-white bg-emerald-900 hover:bg-emerald-950 active:scale-[0.99] disabled:opacity-60 rounded-lg shadow-xs transition-all duration-150 cursor-pointer"
               >
                 <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                   <path
@@ -102,7 +110,7 @@ export function SignInScreen({ onSignIn, busy, error }: SignInScreenProps) {
             </div>
           </div>
 
-          <div className="lg:col-span-6 bg-slate-100 relative min-h-[260px] lg:min-h-full">
+          <div className="lg:col-span-6 bg-slate-100 relative min-h-[240px] sm:min-h-[300px] lg:min-h-full lg:border-l lg:border-slate-200/80">
             {!imgFailed ? (
               <img
                 src={HERO_IMAGE_PATH}

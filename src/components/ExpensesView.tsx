@@ -1,7 +1,9 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react';
+import { ArrowRight, ChevronLeft, ChevronRight, Download, Plus, Trash2 } from 'lucide-react';
 import type { ExpenseCategory, FamilyMember, HouseExpense } from '../types';
 import {
+  buildExpensesCsv,
+  computeExpenseSettlements,
   computeMonthlyExpenseSummary,
   EXPENSE_CATEGORIES,
   formatCurrency,
@@ -57,6 +59,11 @@ export function ExpensesView({
     [expenses, members, selectedMonth]
   );
 
+  const settlements = useMemo(
+    () => computeExpenseSettlements(summary.byMember),
+    [summary.byMember]
+  );
+
   const monthExpenses = useMemo(() => {
     return expenses.filter((e) => {
       if (e.monthKey !== selectedMonth) return false;
@@ -99,10 +106,24 @@ export function ExpensesView({
     }
   }
 
+  function handleExportCsv() {
+    if (monthExpenses.length === 0) return;
+    const csv = buildExpensesCsv(monthExpenses);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `hearth-expenses-${selectedMonth}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div className="space-y-6">
       {/* Month selector & high-level summary strip */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <section className="hearth-card overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h2 className="font-display text-base font-semibold text-slate-900">
@@ -167,7 +188,7 @@ export function ExpensesView({
       {/* Who Spent What This Month breakdown + Log Purchase Form */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Per-member breakdown */}
-        <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <section className="lg:col-span-5 hearth-card overflow-hidden">
           <div className="px-6 py-4 border-b border-slate-100">
             <h3 className="font-display text-sm font-semibold text-slate-900">
               Who Spent What · {formatMonthLabel(selectedMonth)}
@@ -226,7 +247,7 @@ export function ExpensesView({
 
                     <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-emerald-800 rounded-full transition-all"
+                        className="h-full bg-emerald-800 rounded-full transition-[width] duration-300 ease-out"
                         style={{ width: `${Math.min(100, member.percentOfTotal)}%` }}
                       />
                     </div>
@@ -238,7 +259,7 @@ export function ExpensesView({
         </section>
 
         {/* Log House Purchase Form */}
-        <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6">
+        <section className="lg:col-span-7 hearth-card p-6">
           <h3 className="font-display text-base font-semibold text-slate-900 mb-4">
             Log a House Purchase
           </h3>
@@ -381,16 +402,110 @@ export function ExpensesView({
         </section>
       </div>
 
+      {/* Settlement Calculator + Category Breakdown */}
+      {summary.expenseCount > 0 && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Minimal Settlements ("How to Settle Up") */}
+          <section className="lg:col-span-6 hearth-card overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100">
+              <h3 className="font-display text-sm font-semibold text-slate-900">
+                Suggested Monthly Settlements
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Fewest transfers to balance equal shares for {formatMonthLabel(selectedMonth)}
+              </p>
+            </div>
+            <div className="p-6" data-testid="expense-settlements">
+              {settlements.length === 0 ? (
+                <p className="text-sm text-emerald-800 font-medium">
+                  Everyone is already squared up for this month.
+                </p>
+              ) : (
+                <ul className="space-y-3">
+                  {settlements.map((s) => (
+                    <li
+                      key={`${s.fromUid}_${s.toUid}`}
+                      className="flex items-center justify-between gap-3 px-4 py-3 rounded-lg bg-slate-50/90 border border-slate-200/80"
+                    >
+                      <div className="flex items-center gap-2 text-sm text-slate-800 min-w-0">
+                        <span className="font-semibold text-slate-900 truncate">{s.fromName}</span>
+                        <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                        <span className="font-semibold text-emerald-900 truncate">{s.toName}</span>
+                      </div>
+                      <span className="font-mono tabular-nums text-sm font-semibold text-slate-900 shrink-0">
+                        {formatCurrency(s.amountCents)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
+
+          {/* Spending by Category */}
+          <section className="lg:col-span-6 hearth-card overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100">
+              <h3 className="font-display text-sm font-semibold text-slate-900">
+                Spending by Category
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Where household budget went in {formatMonthLabel(selectedMonth)}
+              </p>
+            </div>
+            <div className="p-6 space-y-3.5">
+              {summary.byCategory.map((cat) => {
+                const pct =
+                  summary.totalCents > 0
+                    ? Math.round((cat.totalCents / summary.totalCents) * 100)
+                    : 0;
+                return (
+                  <div key={cat.category} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-slate-800">
+                        {cat.category}{' '}
+                        <span className="text-slate-400 font-mono tabular-nums">({cat.count})</span>
+                      </span>
+                      <span className="font-mono tabular-nums font-semibold text-slate-900">
+                        {formatCurrency(cat.totalCents)}{' '}
+                        <span className="text-slate-400 font-normal">({pct}%)</span>
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-800 rounded-full transition-[width] duration-300 ease-out"
+                        style={{ width: `${Math.min(100, pct)}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      )}
+
       {/* Monthly expense ledger */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <h3 className="font-display text-sm font-semibold text-slate-900">
-            Purchase Ledger · {formatMonthLabel(selectedMonth)}
-          </h3>
+      <section className="hearth-card overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="font-display text-sm font-semibold text-slate-900">
+              Purchase Ledger · {formatMonthLabel(selectedMonth)}
+            </h3>
+            {monthExpenses.length > 0 && (
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-emerald-800" aria-hidden="true" />
+                Export CSV
+              </button>
+            )}
+          </div>
           <div
             role="tablist"
             aria-label="Filter expenses by category"
-            className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto"
+            className="hearth-segmented no-scrollbar flex items-center gap-1 overflow-x-auto max-w-full"
           >
             {(['All', ...EXPENSE_CATEGORIES] as const).map((cat) => (
               <button
@@ -420,7 +535,7 @@ export function ExpensesView({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse" data-testid="expenses-table">
               <thead>
-                <tr className="border-b border-slate-100 text-xs font-medium text-slate-500">
+                <tr className="border-b border-slate-200/80 bg-slate-50/70 text-xs font-medium text-slate-500">
                   <th className="py-3 px-6">Date</th>
                   <th className="py-3 px-4">Purchase</th>
                   <th className="py-3 px-4">Category</th>

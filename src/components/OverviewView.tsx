@@ -1,4 +1,5 @@
-import { ArrowRight, Check, MapPin, Pin, RefreshCw, UtensilsCrossed } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowRight, Check, MapPin, Pin, Plus, RefreshCw, UtensilsCrossed } from 'lucide-react';
 import type {
   ActiveTab,
   ChoreItem,
@@ -18,6 +19,7 @@ import {
   formatRelativeTime,
   formatWeekRange,
   getMonthKey,
+  getTodayWeekdayShort,
   toIsoDate,
 } from '../utils/householdLogic';
 import { AvatarBadge } from './AvatarBadge';
@@ -57,15 +59,26 @@ export function OverviewView({
   onToggleChore,
   onLoadStarterItems,
 }: OverviewViewProps) {
+  const [chorePreviewMode, setChorePreviewMode] = useState<'all' | 'mine'>('all');
+
   const remainingGroceries = groceries.filter((g) => !g.checked);
   const completedChores = chores.filter((c) => c.status === 'done');
   const myPendingChores = chores.filter(
     (c) => c.assignedMemberUid === currentUid && c.status === 'pending'
   );
+  const visibleChores = (chorePreviewMode === 'mine' ? myPendingChores : chores).slice(0, 5);
   const pinnedAnnouncements = announcements.filter((a) => a.pinned);
   const topAnnouncements =
     pinnedAnnouncements.length > 0 ? pinnedAnnouncements.slice(0, 3) : announcements.slice(0, 3);
   const activeLocations = liveLocations.filter((l) => l.isSharing);
+
+  const todayWeekday = getTodayWeekdayShort();
+  const currentWeekStart = household?.currentWeekStart;
+  const todaysMeals = mealPlans.filter(
+    (m) =>
+      (!currentWeekStart || m.weekStart === currentWeekStart) &&
+      m.dayOfWeek === todayWeekday
+  );
 
   const currentMonthKey = getMonthKey(toIsoDate());
   const monthlySummary = computeMonthlyExpenseSummary(expenses, members, currentMonthKey);
@@ -77,10 +90,51 @@ export function OverviewView({
     expenses.length === 0;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-7">
+      {/* Page Intro + Quick Actions */}
+      <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
+        <div>
+          <h2 className="font-display text-2xl font-bold tracking-tight text-slate-900">
+            {household?.name || 'Household Overview'}
+          </h2>
+          <p className="text-sm text-slate-500 mt-1">
+            {household ? `Week of ${formatWeekRange(household.currentWeekStart)}` : 'Live family snapshot'} ·{' '}
+            <span className="font-mono tabular-nums text-slate-600">{members.length}</span>{' '}
+            {members.length === 1 ? 'member' : 'members'} at home
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onNavigate('groceries')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5 text-emerald-800" aria-hidden="true" />
+            Add Grocery
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('chores')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5 text-emerald-800" aria-hidden="true" />
+            Add Chore
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('expenses')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-emerald-900 hover:bg-emerald-950 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            Log Expense
+          </button>
+        </div>
+      </div>
+
       {/* Empty new household welcome banner (explicit one-click starter seed) */}
       {isEmptyHousehold && isAdmin && household && !household.starterSeeded && (
-        <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="hearth-card p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h2 className="font-display text-base font-semibold text-slate-900">
               Your private family hub is ready
@@ -103,15 +157,17 @@ export function OverviewView({
       {/* Flat 4-column metric bar separated by hairline dividers */}
       <section
         aria-label="Household summary metrics"
-        className="bg-slate-200 border border-slate-200 rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 gap-px"
+        className="bg-slate-200/85 border border-slate-200/95 rounded-xl shadow-[0_1px_2px_0_rgba(15,23,42,0.03)] overflow-hidden grid grid-cols-2 lg:grid-cols-4 gap-px"
       >
         <button
           type="button"
           onClick={() => onNavigate('groceries')}
-          className="p-5 text-left bg-white hover:bg-slate-50 transition-colors cursor-pointer"
+          className="p-5 sm:p-6 text-left bg-white hover:bg-emerald-50/35 transition-colors cursor-pointer group"
         >
-          <p className="text-xs font-medium text-slate-500">Groceries to Pick Up</p>
-          <p className="mt-2 font-mono tabular-nums text-2xl font-semibold text-slate-900">
+          <p className="text-xs font-medium text-slate-500 group-hover:text-slate-700 transition-colors">
+            Groceries to Pick Up
+          </p>
+          <p className="mt-2 font-mono tabular-nums text-2xl sm:text-[26px] font-semibold text-slate-900">
             {remainingGroceries.length}
           </p>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
@@ -122,10 +178,12 @@ export function OverviewView({
         <button
           type="button"
           onClick={() => onNavigate('chores')}
-          className="p-5 text-left bg-white hover:bg-slate-50 transition-colors cursor-pointer"
+          className="p-5 sm:p-6 text-left bg-white hover:bg-emerald-50/35 transition-colors cursor-pointer group"
         >
-          <p className="text-xs font-medium text-slate-500">Weekly Chores Done</p>
-          <p className="mt-2 font-mono tabular-nums text-2xl font-semibold text-slate-900">
+          <p className="text-xs font-medium text-slate-500 group-hover:text-slate-700 transition-colors">
+            Weekly Chores Done
+          </p>
+          <p className="mt-2 font-mono tabular-nums text-2xl sm:text-[26px] font-semibold text-slate-900">
             {completedChores.length}/{chores.length}
           </p>
           <p className="mt-1 text-xs text-slate-500">
@@ -136,12 +194,12 @@ export function OverviewView({
         <button
           type="button"
           onClick={() => onNavigate('expenses')}
-          className="p-5 text-left bg-white hover:bg-slate-50 transition-colors cursor-pointer"
+          className="p-5 sm:p-6 text-left bg-white hover:bg-emerald-50/35 transition-colors cursor-pointer group"
         >
-          <p className="text-xs font-medium text-slate-500">
+          <p className="text-xs font-medium text-slate-500 group-hover:text-slate-700 transition-colors">
             Spent in {formatMonthLabel(currentMonthKey).split(' ')[0]}
           </p>
-          <p className="mt-2 font-mono tabular-nums text-2xl font-semibold text-slate-900">
+          <p className="mt-2 font-mono tabular-nums text-2xl sm:text-[26px] font-semibold text-slate-900">
             {formatCurrency(monthlySummary.totalCents)}
           </p>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
@@ -152,10 +210,12 @@ export function OverviewView({
         <button
           type="button"
           onClick={() => onNavigate('announcements')}
-          className="p-5 text-left bg-white hover:bg-slate-50 transition-colors cursor-pointer"
+          className="p-5 sm:p-6 text-left bg-white hover:bg-emerald-50/35 transition-colors cursor-pointer group"
         >
-          <p className="text-xs font-medium text-slate-500">House Notices</p>
-          <p className="mt-2 font-mono tabular-nums text-2xl font-semibold text-slate-900">
+          <p className="text-xs font-medium text-slate-500 group-hover:text-slate-700 transition-colors">
+            House Notices
+          </p>
+          <p className="mt-2 font-mono tabular-nums text-2xl sm:text-[26px] font-semibold text-slate-900">
             {announcements.length}
           </p>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
@@ -169,8 +229,8 @@ export function OverviewView({
         {/* Left column: Chores + Groceries */}
         <div className="lg:col-span-7 space-y-6">
           {/* Active Chores Snapshot */}
-          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-4">
+          <section className="hearth-card overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-base font-semibold text-slate-900">
                   This Week&apos;s Chores
@@ -181,30 +241,64 @@ export function OverviewView({
                     : 'All your assigned chores are done'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => onNavigate('chores')}
-                className="inline-flex items-center gap-1 text-xs font-medium text-emerald-900 hover:text-emerald-950 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Manage chores
-                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
+              <div className="flex items-center gap-3">
+                <div className="hearth-segmented inline-flex" role="tablist" aria-label="Filter preview chores">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={chorePreviewMode === 'all'}
+                    onClick={() => setChorePreviewMode('all')}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                      chorePreviewMode === 'all'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={chorePreviewMode === 'mine'}
+                    onClick={() => setChorePreviewMode('mine')}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                      chorePreviewMode === 'mine'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    My Open ({myPendingChores.length})
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('chores')}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-emerald-900 hover:text-emerald-950 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Manage
+                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
             </div>
 
-            {chores.length === 0 ? (
+            {visibleChores.length === 0 ? (
               <div className="px-6 py-8 text-center">
-                <p className="text-sm text-slate-500">No weekly chores scheduled yet.</p>
+                <p className="text-sm text-slate-500">
+                  {chorePreviewMode === 'mine'
+                    ? 'You have no open chores right now.'
+                    : 'No weekly chores scheduled yet.'}
+                </p>
                 <button
                   type="button"
                   onClick={() => onNavigate('chores')}
                   className="mt-3 text-xs font-medium text-emerald-900 hover:underline cursor-pointer"
                 >
-                  Add your first chore
+                  {chorePreviewMode === 'mine' ? 'View all chores' : 'Add your first chore'}
                 </button>
               </div>
             ) : (
               <ul className="divide-y divide-slate-100">
-                {chores.slice(0, 5).map((chore) => {
+                {visibleChores.map((chore) => {
                   const isDone = chore.status === 'done';
                   return (
                     <li
@@ -263,7 +357,7 @@ export function OverviewView({
           </section>
 
           {/* Grocery List Preview */}
-          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <section className="hearth-card overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-4">
               <div>
                 <h2 className="font-display text-base font-semibold text-slate-900">
@@ -328,7 +422,7 @@ export function OverviewView({
         {/* Right column: Monthly Spend Summary + House Announcements */}
         <div className="lg:col-span-5 space-y-6">
           {/* Monthly Spending Summary */}
-          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <section className="hearth-card overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-4">
               <div>
                 <h2 className="font-display text-base font-semibold text-slate-900">
@@ -374,7 +468,7 @@ export function OverviewView({
                     </div>
                     <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-emerald-800 rounded-full transition-all"
+                        className="h-full bg-emerald-800 rounded-full transition-[width] duration-300 ease-out"
                         style={{ width: `${Math.min(100, m.percentOfTotal)}%` }}
                       />
                     </div>
@@ -385,7 +479,7 @@ export function OverviewView({
           </section>
 
           {/* House Announcements Preview */}
-          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <section className="hearth-card overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-4">
               <div>
                 <h2 className="font-display text-base font-semibold text-slate-900">
@@ -442,7 +536,7 @@ export function OverviewView({
           </section>
 
           {/* Family Live Check-Ins & Recipe Book Shortcuts */}
-          <section className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100 overflow-hidden">
+          <section className="hearth-card divide-y divide-slate-100 overflow-hidden">
             <div className="px-6 py-4 flex items-center justify-between gap-4">
               <div className="flex items-start gap-3 min-w-0">
                 <MapPin className="w-4 h-4 text-emerald-800 mt-0.5 shrink-0" aria-hidden="true" />
@@ -479,10 +573,16 @@ export function OverviewView({
                 />
                 <div className="min-w-0">
                   <h2 className="font-display text-sm font-semibold text-slate-900">
-                    Family Recipe Book &amp; Meals
+                    {todaysMeals.length > 0
+                      ? `Today's Meals (${todayWeekday})`
+                      : 'Family Recipe Book & Meals'}
                   </h2>
-                  <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
-                    {recipes.length} saved recipes · {mealPlans.length} planned meals
+                  <p className="text-xs text-slate-500 mt-0.5 truncate">
+                    {todaysMeals.length > 0
+                      ? todaysMeals
+                          .map((m) => `${m.mealSlot}: ${m.recipeTitle} (${m.assignedCookName})`)
+                          .join(' · ')
+                      : `${recipes.length} saved recipes · ${mealPlans.length} planned meals`}
                   </p>
                 </div>
               </div>

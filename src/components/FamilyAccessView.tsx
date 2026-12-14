@@ -1,15 +1,18 @@
-import { useState, type FormEvent } from 'react';
-import { Bell, Lock, Plus, Trash2 } from 'lucide-react';
-import type { FamilyInvite, FamilyMember, HouseholdDoc, MemberRole } from '../types';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Bell, Lock, Plus, Trash2, User } from 'lucide-react';
+import type { AvatarColor, FamilyInvite, FamilyMember, HouseholdDoc, MemberRole } from '../types';
 import {
+  AVATAR_COLORS,
   BOOTSTRAPPED_OWNER_EMAIL,
   LIMITS,
   validateInviteInput,
+  validateProfileUpdateInput,
 } from '../utils/householdLogic';
 import { AvatarBadge } from './AvatarBadge';
 
 interface FamilyAccessViewProps {
   household: HouseholdDoc | null;
+  currentUid: string;
   isAdmin: boolean;
   members: FamilyMember[];
   invites: FamilyInvite[];
@@ -26,11 +29,22 @@ interface FamilyAccessViewProps {
   }) => Promise<void>;
   onRemoveInvite: (inviteKey: string) => Promise<void>;
   onUpdateHouseholdName: (name: string) => Promise<void>;
+  onUpdateProfile: (input: { displayName: string; avatarColor: AvatarColor }) => Promise<void>;
   onEnableNotifications: () => Promise<void>;
 }
 
+const COLOR_LABELS: Record<AvatarColor, string> = {
+  spruce: 'Forest',
+  slate: 'Slate',
+  indigo: 'Indigo',
+  amber: 'Amber',
+  teal: 'Teal',
+  rose: 'Rose',
+};
+
 export function FamilyAccessView({
   household,
+  currentUid,
   isAdmin,
   members,
   invites,
@@ -38,8 +52,11 @@ export function FamilyAccessView({
   onInviteMember,
   onRemoveInvite,
   onUpdateHouseholdName,
+  onUpdateProfile,
   onEnableNotifications,
 }: FamilyAccessViewProps) {
+  const currentMember = members.find((m) => m.uid === currentUid);
+
   const [email, setEmail] = useState('');
   const [label, setLabel] = useState('');
   const [role, setRole] = useState<MemberRole>('member');
@@ -48,6 +65,20 @@ export function FamilyAccessView({
 
   const [homeName, setHomeName] = useState(household?.name || 'Our Family Hub');
   const [savingName, setSavingName] = useState(false);
+
+  const [profileName, setProfileName] = useState(currentMember?.displayName || '');
+  const [profileColor, setProfileColor] = useState<AvatarColor>(
+    currentMember?.avatarColor || 'spruce'
+  );
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  useEffect(() => {
+    if (currentMember) {
+      setProfileName(currentMember.displayName);
+      setProfileColor(currentMember.avatarColor);
+    }
+  }, [currentMember]);
 
   async function handleInviteSubmit(e: FormEvent) {
     e.preventDefault();
@@ -80,10 +111,29 @@ export function FamilyAccessView({
     }
   }
 
+  async function handleSaveProfile(e: FormEvent) {
+    e.preventDefault();
+    setProfileError(null);
+    const parsed = validateProfileUpdateInput({
+      displayName: profileName,
+      avatarColor: profileColor,
+    });
+    if (!parsed.ok) {
+      setProfileError(parsed.error);
+      return;
+    }
+    setSavingProfile(true);
+    try {
+      await onUpdateProfile(parsed.data);
+    } finally {
+      setSavingProfile(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       {/* Real-time Chore Alerts & Firebase Cloud Messaging */}
-      <section className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <section className="hearth-card p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <Bell className="w-4 h-4 text-emerald-900" aria-hidden="true" />
@@ -120,9 +170,86 @@ export function FamilyAccessView({
         </button>
       </section>
 
+      {/* Personal Profile & Avatar Color Customization */}
+      {currentMember && (
+        <section className="hearth-card p-6">
+          <div className="flex items-center gap-2 mb-4">
+            <User className="w-4 h-4 text-emerald-900" aria-hidden="true" />
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              My Profile &amp; Badge Color
+            </h2>
+          </div>
+          <form onSubmit={handleSaveProfile} className="space-y-4" noValidate>
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+              <div className="md:col-span-5">
+                <label
+                  htmlFor="profile-display-name"
+                  className="block text-xs font-medium text-slate-600 mb-1"
+                >
+                  Display name shown to family
+                </label>
+                <div className="flex items-center gap-3">
+                  <AvatarBadge name={profileName || currentMember.displayName} color={profileColor} size="md" />
+                  <input
+                    id="profile-display-name"
+                    type="text"
+                    value={profileName}
+                    maxLength={LIMITS.LABEL_MAX}
+                    onChange={(e) => setProfileName(e.target.value)}
+                    className="flex-1 px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:border-emerald-800"
+                  />
+                </div>
+              </div>
+
+              <div className="md:col-span-5">
+                <p className="block text-xs font-medium text-slate-600 mb-1.5">Avatar badge color</p>
+                <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Choose avatar badge color">
+                  {AVATAR_COLORS.map((color) => {
+                    const selected = profileColor === color;
+                    return (
+                      <button
+                        key={color}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => setProfileColor(color)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-emerald-50 border-emerald-800 text-emerald-950'
+                            : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+                        }`}
+                      >
+                        <AvatarBadge name={profileName || currentMember.displayName} color={color} size="sm" />
+                        <span>{COLOR_LABELS[color]}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="md:col-span-2 flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingProfile}
+                  className="w-full md:w-auto px-4 py-2 text-sm font-medium text-white bg-emerald-900 hover:bg-emerald-950 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  {savingProfile ? 'Saving...' : 'Save Profile'}
+                </button>
+              </div>
+            </div>
+
+            {profileError && (
+              <p role="alert" className="text-xs font-medium text-red-700">
+                {profileError}
+              </p>
+            )}
+          </form>
+        </section>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Active Family Roster & Rotation Order */}
-        <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <section className="lg:col-span-5 hearth-card overflow-hidden">
           <div className="px-6 py-4 border-b border-slate-100">
             <h2 className="font-display text-sm font-semibold text-slate-900">
               Active Family Roster ({members.length})
@@ -149,6 +276,9 @@ export function FamilyAccessView({
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-slate-900 truncate">
                       {member.displayName}
+                      {member.uid === currentUid && (
+                        <span className="ml-1.5 text-[11px] font-normal text-slate-400">(You)</span>
+                      )}
                     </p>
                     <p className="text-xs text-slate-500">
                       {member.role === 'admin' ? 'Family admin' : 'Family member'}
@@ -161,7 +291,7 @@ export function FamilyAccessView({
         </section>
 
         {/* Private Family Email Allowlist (Admin Only) */}
-        <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <section className="lg:col-span-7 hearth-card overflow-hidden">
           <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-4">
             <div>
               <h2 className="font-display text-sm font-semibold text-slate-900">

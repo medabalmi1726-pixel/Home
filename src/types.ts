@@ -250,6 +250,14 @@ export interface MemberSpendSummary {
   percentOfTotal: number;
 }
 
+export interface ExpenseSettlement {
+  fromUid: string;
+  fromName: string;
+  toUid: string;
+  toName: string;
+  amountCents: number;
+}
+
 export interface MonthlyExpenseSummary {
   monthKey: string;
   totalCents: number;

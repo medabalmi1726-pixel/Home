@@ -66,7 +66,7 @@ export function AnnouncementsView({
   return (
     <div className="space-y-6">
       {/* Compose Announcement */}
-      <section className="bg-white border border-slate-200 rounded-xl p-6">
+      <section className="hearth-card p-6">
         <h2 className="font-display text-base font-semibold text-slate-900 mb-4">
           Post a House Announcement
         </h2>
@@ -155,7 +155,7 @@ export function AnnouncementsView({
       </section>
 
       {/* Announcements Feed */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <section className="hearth-card overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-100">
           <h2 className="font-display text-sm font-semibold text-slate-900">
             Family Board{' '}

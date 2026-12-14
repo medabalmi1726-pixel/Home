@@ -411,7 +411,7 @@ export function SmartSearchView({
       </div>
 
       {/* Search & Multimodal Input Panel */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+      <section className="hearth-card p-5 space-y-4">
         <form onSubmit={handleSubmit} className="space-y-3.5">
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
             <div className="relative flex-1">
@@ -599,7 +599,7 @@ export function SmartSearchView({
       {matches !== null ? (
         <section
           aria-label="Semantic match results"
-          className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+          className="hearth-card overflow-hidden animate-hearth-view"
         >
           <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -694,7 +694,7 @@ export function SmartSearchView({
           )}
         </section>
       ) : (
-        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <section className="hearth-card overflow-hidden">
           <div className="px-5 py-3.5 border-b border-slate-200">
             <h3 className="text-sm font-semibold text-slate-900">
               Quick Similarity Match from Recent Items

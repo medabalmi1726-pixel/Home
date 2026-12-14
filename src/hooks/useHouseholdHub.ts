@@ -1173,6 +1173,82 @@ export function useHouseholdHub() {
     }
   }, [groceries, previewMode]);
 
+  const updateGrocery = useCallback(
+    async (
+      item: GroceryItem,
+      input: { name: string; quantity: string; category: GroceryCategory; notes: string }
+    ) => {
+      if (!activeUser) return;
+      if (previewMode) {
+        setGroceries((prev) =>
+          prev.map((g) =>
+            g.id === item.id
+              ? {
+                  ...g,
+                  name: input.name,
+                  quantity: input.quantity,
+                  category: input.category,
+                  notes: input.notes,
+                  updatedAtMs: Date.now(),
+                }
+              : g
+          )
+        );
+        pushToast('Grocery Updated', `Saved changes to "${input.name}".`);
+        return;
+      }
+
+      const path = `households/${HOUSEHOLD_ID}/groceries/${item.id}`;
+      try {
+        await updateDoc(doc(db, 'households', HOUSEHOLD_ID, 'groceries', item.id), {
+          name: input.name,
+          quantity: input.quantity,
+          category: input.category,
+          notes: input.notes,
+          updatedAt: serverTimestamp(),
+        });
+        pushToast('Grocery Updated', `Saved changes to "${input.name}".`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [activeUser, previewMode, pushToast]
+  );
+
+  const checkAllRemainingGroceries = useCallback(async () => {
+    if (!activeUser) return;
+    const remainingItems = groceries.filter((g) => !g.checked);
+    if (remainingItems.length === 0) return;
+
+    if (previewMode) {
+      const now = Date.now();
+      setGroceries((prev) =>
+        prev.map((g) =>
+          !g.checked
+            ? { ...g, checked: true, checkedByName: activeUser.displayName, updatedAtMs: now }
+            : g
+        )
+      );
+      pushToast('List Checked Off', `Marked ${remainingItems.length} items as picked up.`);
+      return;
+    }
+
+    const batch = writeBatch(db);
+    for (const item of remainingItems.slice(0, 450)) {
+      batch.update(doc(db, 'households', HOUSEHOLD_ID, 'groceries', item.id), {
+        checked: true,
+        checkedByName: activeUser.displayName,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    try {
+      await batch.commit();
+      pushToast('List Checked Off', `Marked ${remainingItems.length} items as picked up.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `households/${HOUSEHOLD_ID}/groceries`);
+    }
+  }, [activeUser, groceries, previewMode, pushToast]);
+
   // ===========================================================================
   // Chore Mutations (with Real-Time Chore Notifications!)
   // ===========================================================================
@@ -1422,6 +1498,64 @@ export function useHouseholdHub() {
       }
     },
     [previewMode]
+  );
+
+  const updateChore = useCallback(
+    async (
+      chore: ChoreItem,
+      input: {
+        title: string;
+        room: ChoreRoom;
+        dayOfWeek: DayOfWeek;
+        rotatesWeekly: boolean;
+        assignedMemberUid: string;
+        notes: string;
+      }
+    ) => {
+      if (!activeUser) return;
+      const assignedMember = members.find((m) => m.uid === input.assignedMemberUid);
+      const assignedMemberName = assignedMember?.displayName || chore.assignedMemberName;
+
+      if (previewMode) {
+        setChores((prev) =>
+          prev.map((c) =>
+            c.id === chore.id
+              ? {
+                  ...c,
+                  title: input.title,
+                  room: input.room,
+                  dayOfWeek: input.dayOfWeek,
+                  rotatesWeekly: input.rotatesWeekly,
+                  assignedMemberUid: input.assignedMemberUid,
+                  assignedMemberName,
+                  notes: input.notes,
+                  updatedAtMs: Date.now(),
+                }
+              : c
+          )
+        );
+        pushToast('Chore Updated', `Saved changes to "${input.title}".`);
+        return;
+      }
+
+      const path = `households/${HOUSEHOLD_ID}/chores/${chore.id}`;
+      try {
+        await updateDoc(doc(db, 'households', HOUSEHOLD_ID, 'chores', chore.id), {
+          title: input.title,
+          room: input.room,
+          dayOfWeek: input.dayOfWeek,
+          rotatesWeekly: input.rotatesWeekly,
+          assignedMemberUid: input.assignedMemberUid,
+          assignedMemberName,
+          notes: input.notes,
+          updatedAt: serverTimestamp(),
+        });
+        pushToast('Chore Updated', `Saved changes to "${input.title}".`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [activeUser, members, previewMode, pushToast]
   );
 
   // ===========================================================================
@@ -1801,6 +1935,41 @@ export function useHouseholdHub() {
     [activeUser, previewMode]
   );
 
+  const updateMemberProfile = useCallback(
+    async (input: { displayName: string; avatarColor: AvatarColor }) => {
+      if (!activeUser) return;
+      const trimmedName = input.displayName.trim().slice(0, LIMITS.LABEL_MAX);
+      if (!trimmedName) return;
+
+      if (previewMode) {
+        setMembers((prev) =>
+          prev.map((m) =>
+            m.uid === activeUser.uid
+              ? { ...m, displayName: trimmedName, avatarColor: input.avatarColor, updatedAtMs: Date.now() }
+              : m
+          )
+        );
+        setActiveUser((prev) => (prev ? { ...prev, displayName: trimmedName } : prev));
+        pushToast('Profile Updated', `Updated your display profile to ${trimmedName}.`);
+        return;
+      }
+
+      const path = `households/${HOUSEHOLD_ID}/members/${activeUser.uid}`;
+      try {
+        await updateDoc(doc(db, 'households', HOUSEHOLD_ID, 'members', activeUser.uid), {
+          displayName: trimmedName,
+          avatarColor: input.avatarColor,
+          updatedAt: serverTimestamp(),
+        });
+        setActiveUser((prev) => (prev ? { ...prev, displayName: trimmedName } : prev));
+        pushToast('Profile Updated', `Updated your display profile to ${trimmedName}.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [activeUser, previewMode, pushToast]
+  );
+
   // Explicit one-click starter pack seeding (<= 9 docs, guarded by `starterSeeded` sentinel)
   const loadStarterItems = useCallback(async () => {
     if (!activeUser || !activeUser.isAdmin || !household || household.starterSeeded) return;
@@ -2065,6 +2234,67 @@ export function useHouseholdHub() {
           updatedAt: serverTimestamp(),
         });
         pushToast('Dish Photo Updated', 'Updated the recipe photo for everyone at home.');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [activeUser, previewMode, pushToast]
+  );
+
+  const updateRecipe = useCallback(
+    async (
+      recipeId: string,
+      input: {
+        title: string;
+        mealCategory: RecipeCategory;
+        prepMinutes: number;
+        servings: number;
+        ingredientsText: string;
+        stepsText: string;
+        imageUrl: string;
+        dietaryTags?: DietaryTag[];
+      }
+    ) => {
+      if (!activeUser) return;
+      const dietaryTags = normalizeDietaryTags(input.dietaryTags ?? []);
+
+      if (previewMode) {
+        setRecipes((prev) =>
+          prev.map((r) =>
+            r.id === recipeId
+              ? {
+                  ...r,
+                  title: input.title,
+                  mealCategory: input.mealCategory,
+                  prepMinutes: input.prepMinutes,
+                  servings: input.servings,
+                  ingredientsText: input.ingredientsText,
+                  stepsText: input.stepsText,
+                  imageUrl: input.imageUrl,
+                  dietaryTags,
+                  updatedAtMs: Date.now(),
+                }
+              : r
+          )
+        );
+        pushToast('Recipe Updated', `Saved changes to "${input.title}".`);
+        return;
+      }
+
+      const path = `households/${HOUSEHOLD_ID}/recipes/${recipeId}`;
+      try {
+        await updateDoc(doc(db, 'households', HOUSEHOLD_ID, 'recipes', recipeId), {
+          title: input.title,
+          mealCategory: input.mealCategory,
+          prepMinutes: input.prepMinutes,
+          servings: input.servings,
+          dietaryTags,
+          ingredientsText: input.ingredientsText,
+          stepsText: input.stepsText,
+          imageUrl: input.imageUrl,
+          updatedAt: serverTimestamp(),
+        });
+        pushToast('Recipe Updated', `Saved changes to "${input.title}".`);
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
@@ -2579,10 +2809,13 @@ export function useHouseholdHub() {
     markAllNotificationsRead,
     addGrocery,
     toggleGrocery,
+    updateGrocery,
+    checkAllRemainingGroceries,
     deleteGrocery,
     clearCheckedGroceries,
     addChore,
     toggleChoreStatus,
+    updateChore,
     reassignChore,
     rotateWeeklyChores,
     deleteChore,
@@ -2597,9 +2830,11 @@ export function useHouseholdHub() {
     inviteFamilyMember,
     removeFamilyInvite,
     updateHouseholdName,
+    updateMemberProfile,
     loadStarterItems,
     uploadRecipeImage,
     addRecipe,
+    updateRecipe,
     updateRecipePhoto,
     deleteRecipe,
     addIngredientsToGroceries,

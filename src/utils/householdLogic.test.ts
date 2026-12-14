@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildExpensesCsv,
+  computeExpenseSettlements,
   computeMissingIngredientsForGroceries,
   computeMonthlyExpenseSummary,
   computeRotatedChores,
@@ -10,6 +12,7 @@ import {
   formatCurrency,
   formatFirebaseAuthError,
   formatPrepTimeEstimate,
+  getTodayWeekdayShort,
   getWeekStartIso,
   isNotificationRelevantToUser,
   isSafeRecipeImageUrl,
@@ -17,6 +20,7 @@ import {
   normalizeDietaryTags,
   parseDollarAmountToCents,
   parseRecipeIngredients,
+  scaleIngredientQuantity,
   serializeRecipeIngredients,
   shiftMonthKey,
   validateChatMessageInput,
@@ -24,6 +28,7 @@ import {
   validateGroceryInput,
   validateInviteInput,
   validateMealPlanInput,
+  validateProfileUpdateInput,
   validateRecipeInput,
   haversineDistanceMeters,
   shouldPublishLiveLocationUpdate,
@@ -657,4 +662,106 @@ test('formatFirebaseAuthError distinguishes unauthorized domains, popup blocking
   assert.match(network.message ?? '', /Network error/i);
 });
 
+test('computeExpenseSettlements minimizes monthly transfers across family members', () => {
+  const expenses: HouseExpense[] = [
+    {
+      id: 'e1',
+      householdId: 'family-home',
+      description: 'Market run',
+      amountCents: 15000,
+      category: 'Groceries',
+      monthKey: '2026-12',
+      expenseDate: '2026-12-05',
+      paidByUid: 'm1',
+      paidByName: 'Maya',
+      notes: '',
+      loggedByUid: 'm1',
+      createdAtMs: 1,
+      updatedAtMs: 1,
+    },
+    {
+      id: 'e2',
+      householdId: 'family-home',
+      description: 'Internet',
+      amountCents: 6000,
+      category: 'Utilities',
+      monthKey: '2026-12',
+      expenseDate: '2026-12-03',
+      paidByUid: 'm2',
+      paidByName: 'Arjun',
+      notes: '',
+      loggedByUid: 'm2',
+      createdAtMs: 2,
+      updatedAtMs: 2,
+    },
+  ];
+  // Total = 21000 across 3 members -> fair share = 7000 each
+  // Maya: +8000, Arjun: -1000, Priya: -7000
+  const summary = computeMonthlyExpenseSummary(expenses, sampleMembers, '2026-12');
+  const settlements = computeExpenseSettlements(summary.byMember);
+  assert.equal(settlements.length, 2);
+  assert.deepEqual(settlements[0], {
+    fromUid: 'm3',
+    fromName: 'Priya',
+    toUid: 'm1',
+    toName: 'Maya',
+    amountCents: 7000,
+  });
+  assert.deepEqual(settlements[1], {
+    fromUid: 'm2',
+    fromName: 'Arjun',
+    toUid: 'm1',
+    toName: 'Maya',
+    amountCents: 1000,
+  });
+});
+
+test('scaleIngredientQuantity scales decimals, fractions, mixed numbers, and preserves non-numeric text', () => {
+  assert.equal(scaleIngredientQuantity('1.5 cups', 2), '3 cups');
+  assert.equal(scaleIngredientQuantity('1/4 cup', 2), '0.5 cup');
+  assert.equal(scaleIngredientQuantity('1 1/2 tbsp', 2), '3 tbsp');
+  assert.equal(scaleIngredientQuantity('400 g', 0.5), '200 g');
+  assert.equal(scaleIngredientQuantity('2 medium', 1.5), '3 medium');
+  assert.equal(scaleIngredientQuantity('to taste', 3), 'to taste');
+  assert.equal(scaleIngredientQuantity('1.5 cups', 1), '1.5 cups');
+});
+
+test('buildExpensesCsv escapes quotes, commas, and formula prefixes safely', () => {
+  const csv = buildExpensesCsv([
+    {
+      id: 'e1',
+      householdId: 'family-home',
+      description: 'Weekly "Market", Fresh',
+      amountCents: 12550,
+      category: 'Groceries',
+      monthKey: '2026-12',
+      expenseDate: '2026-12-10',
+      paidByUid: 'm1',
+      paidByName: 'Maya',
+      notes: '=SUM(A1)',
+      loggedByUid: 'm1',
+      createdAtMs: 1,
+      updatedAtMs: 1,
+    },
+  ]);
+  const lines = csv.split('\n');
+  assert.equal(lines.length, 2);
+  assert.equal(
+    lines[1],
+    '2026-12-10,"Weekly ""Market"", Fresh",Groceries,Maya,125.50,\'=SUM(A1)'
+  );
+});
+
+test('getTodayWeekdayShort and validateProfileUpdateInput enforce expected values', () => {
+  assert.equal(getTodayWeekdayShort(new Date(2026, 11, 14)), 'Mon');
+  assert.equal(getTodayWeekdayShort(new Date(2026, 11, 13)), 'Sun');
+
+  assert.equal(validateProfileUpdateInput({ displayName: '  ', avatarColor: 'spruce' }).ok, false);
+  const ok = validateProfileUpdateInput({ displayName: '  Maya K  ', avatarColor: 'teal' });
+  assert.equal(ok.ok, true);
+  if (ok.ok) {
+    assert.equal(ok.data.displayName, 'Maya K');
+    assert.equal(ok.data.avatarColor, 'teal');
+  }
+});
 

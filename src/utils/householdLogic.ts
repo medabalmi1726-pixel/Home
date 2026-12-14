@@ -7,12 +7,14 @@ import type {
   DayOfWeek,
   DietaryTag,
   ExpenseCategory,
+  ExpenseSettlement,
   FamilyMember,
   FamilyRecipe,
   GroceryCategory,
   GroceryItem,
   HouseExpense,
   MealSlot,
+  MemberSpendSummary,
   MonthlyExpenseSummary,
   PrepTimeFilter,
   RecipeCategory,
@@ -100,6 +102,19 @@ export const AVATAR_COLORS: AvatarColor[] = [
   'amber',
   'teal',
   'rose',
+];
+
+export const QUICK_GROCERY_STAPLES: {
+  name: string;
+  quantity: string;
+  category: GroceryCategory;
+}[] = [
+  { name: 'Whole Milk', quantity: '1 L', category: 'Dairy & Eggs' },
+  { name: 'Brown Eggs', quantity: '1 dozen', category: 'Dairy & Eggs' },
+  { name: 'Sourdough Bread', quantity: '1 loaf', category: 'Bakery' },
+  { name: 'Fresh Tomatoes', quantity: '1 kg', category: 'Produce' },
+  { name: 'Yellow Onions', quantity: '1 kg', category: 'Produce' },
+  { name: 'Basmati Rice', quantity: '5 kg', category: 'Pantry' },
 ];
 
 // Validation constants synced verbatim with firebase-blueprint.json & firestore.rules
@@ -397,6 +412,125 @@ export function computeMonthlyExpenseSummary(
 }
 
 /**
+ * Greedy minimal-transfer monthly settlement calculator.
+ * Matches members below their fair share against members above their fair share.
+ */
+export function computeExpenseSettlements(
+  byMember: MemberSpendSummary[]
+): ExpenseSettlement[] {
+  const debtors = byMember
+    .filter((m) => m.shareDeltaCents < -1)
+    .map((m) => ({ uid: m.uid, name: m.displayName, remaining: Math.abs(m.shareDeltaCents) }))
+    .sort((a, b) => b.remaining - a.remaining || a.name.localeCompare(b.name));
+
+  const creditors = byMember
+    .filter((m) => m.shareDeltaCents > 1)
+    .map((m) => ({ uid: m.uid, name: m.displayName, remaining: m.shareDeltaCents }))
+    .sort((a, b) => b.remaining - a.remaining || a.name.localeCompare(b.name));
+
+  const settlements: ExpenseSettlement[] = [];
+  let di = 0;
+  let ci = 0;
+
+  while (di < debtors.length && ci < creditors.length) {
+    const debtor = debtors[di];
+    const creditor = creditors[ci];
+    const transfer = Math.min(debtor.remaining, creditor.remaining);
+
+    if (transfer >= 100) {
+      settlements.push({
+        fromUid: debtor.uid,
+        fromName: debtor.name,
+        toUid: creditor.uid,
+        toName: creditor.name,
+        amountCents: transfer,
+      });
+    } else if (transfer >= 1 && (debtor.remaining >= 100 || creditor.remaining >= 100)) {
+      settlements.push({
+        fromUid: debtor.uid,
+        fromName: debtor.name,
+        toUid: creditor.uid,
+        toName: creditor.name,
+        amountCents: transfer,
+      });
+    }
+
+    debtor.remaining -= transfer;
+    creditor.remaining -= transfer;
+    if (debtor.remaining <= 1) di += 1;
+    if (creditor.remaining <= 1) ci += 1;
+  }
+
+  return settlements;
+}
+
+function escapeCsvCell(value: string): string {
+  const safeValue = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  if (/[",\n\r]/.test(safeValue)) {
+    return `"${safeValue.replace(/"/g, '""')}"`;
+  }
+  return safeValue;
+}
+
+export function buildExpensesCsv(expenses: HouseExpense[]): string {
+  const header = ['Date', 'Description', 'Category', 'Paid By', 'Amount (INR)', 'Notes'];
+  const rows = expenses.map((exp) => [
+    exp.expenseDate,
+    exp.description,
+    exp.category,
+    exp.paidByName,
+    (exp.amountCents / 100).toFixed(2),
+    exp.notes,
+  ]);
+  return [header, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\n');
+}
+
+export function getTodayWeekdayShort(date: Date = new Date()): Weekday {
+  const map: Weekday[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  return map[date.getDay()] ?? 'Mon';
+}
+
+export function scaleIngredientQuantity(quantityText: string, multiplier: number): string {
+  const trimmed = quantityText.trim();
+  if (!trimmed || !Number.isFinite(multiplier) || multiplier <= 0 || multiplier === 1) {
+    return trimmed;
+  }
+
+  // Matches: "1 1/2 cups", "1/4 cup", "1.5 cups", "400 g", "2"
+  const match = trimmed.match(/^(\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?)(.*)$/);
+  if (!match) {
+    return trimmed;
+  }
+
+  const numToken = match[1].trim();
+  const rest = match[2] ?? '';
+
+  let baseVal = 0;
+  if (numToken.includes(' ')) {
+    const [wholeStr, fracStr] = numToken.split(/\s+/);
+    const [numStr, denStr] = fracStr.split('/');
+    const den = Number(denStr);
+    baseVal = Number(wholeStr) + (den ? Number(numStr) / den : 0);
+  } else if (numToken.includes('/')) {
+    const [numStr, denStr] = numToken.split('/');
+    const den = Number(denStr);
+    baseVal = den ? Number(numStr) / den : 0;
+  } else {
+    baseVal = Number(numToken);
+  }
+
+  if (!Number.isFinite(baseVal) || baseVal <= 0) {
+    return trimmed;
+  }
+
+  const scaled = Math.round(baseVal * multiplier * 100) / 100;
+  const formattedNum = Number.isInteger(scaled)
+    ? String(scaled)
+    : String(Number(scaled.toFixed(2)));
+  return `${formattedNum}${rest}`;
+}
+
+/**
  * Determines if a ChoreNotification should alert the current user in real time.
  */
 export function isNotificationRelevantToUser(
@@ -585,6 +719,23 @@ export function validateInviteInput(input: {
       label,
     },
   };
+}
+
+export function validateProfileUpdateInput(input: {
+  displayName: string;
+  avatarColor: AvatarColor;
+}): { ok: true; data: { displayName: string; avatarColor: AvatarColor } } | { ok: false; error: string } {
+  const displayName = input.displayName.trim();
+  if (!displayName) {
+    return { ok: false, error: 'Enter your display name.' };
+  }
+  if (displayName.length > LIMITS.LABEL_MAX) {
+    return { ok: false, error: `Name must be ${LIMITS.LABEL_MAX} characters or less.` };
+  }
+  if (!AVATAR_COLORS.includes(input.avatarColor)) {
+    return { ok: false, error: 'Choose a valid avatar color.' };
+  }
+  return { ok: true, data: { displayName, avatarColor: input.avatarColor } };
 }
 
 export function validateChatMessageInput(input: {

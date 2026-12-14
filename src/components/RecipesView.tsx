@@ -10,6 +10,7 @@ import {
   Leaf,
   Loader2,
   MilkOff,
+  Pencil,
   Plus,
   RotateCcw,
   Search,
@@ -50,6 +51,7 @@ import {
   parseRecipeIngredients,
   PREP_TIME_FILTERS,
   RECIPE_CATEGORIES,
+  scaleIngredientQuantity,
   serializeRecipeIngredients,
   validateMealPlanInput,
   validateRecipeInput,
@@ -75,6 +77,19 @@ interface RecipesViewProps {
     imageUrl: string;
     dietaryTags: DietaryTag[];
   }) => Promise<void>;
+  onUpdateRecipe: (
+    recipeId: string,
+    input: {
+      title: string;
+      mealCategory: RecipeCategory;
+      prepMinutes: number;
+      servings: number;
+      ingredientsText: string;
+      stepsText: string;
+      imageUrl: string;
+      dietaryTags: DietaryTag[];
+    }
+  ) => Promise<void>;
   onUpdateRecipePhoto: (recipeId: string, imageUrl: string) => Promise<void>;
   onDeleteRecipe: (recipeId: string) => Promise<void>;
   onAddIngredientsToGroceries: (
@@ -153,6 +168,7 @@ export function RecipesView({
   groceries,
   onUploadRecipeImage,
   onAddRecipe,
+  onUpdateRecipe,
   onUpdateRecipePhoto,
   onDeleteRecipe,
   onAddIngredientsToGroceries,
@@ -166,13 +182,15 @@ export function RecipesView({
   const [prepTimeFilter, setPrepTimeFilter] = useState<PrepTimeFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedStepsId, setExpandedStepsId] = useState<string | null>(null);
+  const [servingsMultipliers, setServingsMultipliers] = useState<Record<string, number>>({});
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const [uploadingRecipeId, setUploadingRecipeId] = useState<string | null>(null);
   const [sharingRecipeId, setSharingRecipeId] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
 
-  // Add Recipe modal state
+  // Add / Edit Recipe modal state
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [editingRecipeId, setEditingRecipeId] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState('');
   const [newCategory, setNewCategory] = useState<RecipeCategory>('Dinner');
   const [newPrepMinutes, setNewPrepMinutes] = useState('30');
@@ -342,6 +360,39 @@ export function RecipesView({
     }
   };
 
+  const openNewRecipeModal = () => {
+    setEditingRecipeId(null);
+    setNewTitle('');
+    setNewCategory('Dinner');
+    setNewPrepMinutes('30');
+    setNewServings('4');
+    setNewDietaryTags([]);
+    setNewStepsText('');
+    setNewImageUrl('');
+    setDraftIngredients([{ name: '', quantity: '1', category: 'Produce' }]);
+    setAddError(null);
+    setAddModalOpen(true);
+  };
+
+  const openEditRecipeModal = (recipe: FamilyRecipe) => {
+    setEditingRecipeId(recipe.id);
+    setNewTitle(recipe.title);
+    setNewCategory(recipe.mealCategory);
+    setNewPrepMinutes(String(recipe.prepMinutes));
+    setNewServings(String(recipe.servings));
+    setNewDietaryTags(normalizeDietaryTags(recipe.dietaryTags));
+    setNewStepsText(recipe.stepsText);
+    setNewImageUrl(recipe.imageUrl);
+    const parsedIngs = parseRecipeIngredients(recipe.ingredientsText);
+    setDraftIngredients(
+      parsedIngs.length > 0
+        ? parsedIngs.map((i) => ({ name: i.name, quantity: i.quantity, category: i.category }))
+        : [{ name: '', quantity: '1', category: 'Produce' }]
+    );
+    setAddError(null);
+    setAddModalOpen(true);
+  };
+
   const handleAddRecipeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAddError(null);
@@ -376,8 +427,13 @@ export function RecipesView({
 
     setSavingRecipe(true);
     try {
-      await onAddRecipe(parsed.data);
+      if (editingRecipeId) {
+        await onUpdateRecipe(editingRecipeId, parsed.data);
+      } else {
+        await onAddRecipe(parsed.data);
+      }
       setAddModalOpen(false);
+      setEditingRecipeId(null);
       setNewTitle('');
       setNewCategory('Dinner');
       setNewPrepMinutes('30');
@@ -455,16 +511,16 @@ export function RecipesView({
           <div
             role="tablist"
             aria-label="Recipe book views"
-            className="inline-flex bg-white border border-slate-200 rounded-lg p-1"
+            className="hearth-segmented inline-flex"
           >
             <button
               type="button"
               role="tab"
               aria-selected={viewMode === 'book'}
               onClick={() => setViewMode('book')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all whitespace-nowrap cursor-pointer ${
                 viewMode === 'book'
-                  ? 'bg-emerald-900 text-white'
+                  ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -475,9 +531,9 @@ export function RecipesView({
               role="tab"
               aria-selected={viewMode === 'planner'}
               onClick={() => setViewMode('planner')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all whitespace-nowrap cursor-pointer ${
                 viewMode === 'planner'
-                  ? 'bg-emerald-900 text-white'
+                  ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -487,11 +543,8 @@ export function RecipesView({
 
           <button
             type="button"
-            onClick={() => {
-              setAddError(null);
-              setAddModalOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-emerald-900 hover:bg-emerald-950 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            onClick={openNewRecipeModal}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-900 hover:bg-emerald-950 rounded-lg shadow-xs transition-colors whitespace-nowrap cursor-pointer"
           >
             <Plus className="w-4 h-4" aria-hidden="true" />
             <span>Add Recipe</span>
@@ -519,7 +572,7 @@ export function RecipesView({
       {viewMode === 'book' ? (
         <>
           {/* Filter & Search Toolbar */}
-          <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+          <section className="hearth-card p-4 sm:p-5 space-y-3.5">
             {/* Row 1: Meal Category Tabs + Search */}
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div
@@ -612,15 +665,15 @@ export function RecipesView({
 
               {/* Prep-Time Estimation Filter */}
               <div
-                className="flex flex-wrap items-center gap-2"
+                className="flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0"
                 role="group"
                 aria-label="Filter recipes by prep time estimate"
               >
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 shrink-0">
                   <Clock className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
                   <span>Prep time</span>
                 </span>
-                <div className="inline-flex flex-wrap items-center bg-slate-50 border border-slate-200 rounded-lg p-0.5 gap-0.5">
+                <div className="hearth-segmented no-scrollbar inline-flex items-center gap-0.5 overflow-x-auto max-w-full">
                   {PREP_TIME_FILTERS.map((option) => {
                     const active = prepTimeFilter === option.id;
                     return (
@@ -670,7 +723,7 @@ export function RecipesView({
 
           {/* Recipe Cards Grid */}
           {filteredRecipes.length === 0 ? (
-            <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3">
+            <div className="hearth-card p-10 text-center space-y-3">
               <UtensilsCrossed className="w-6 h-6 text-slate-400 mx-auto" aria-hidden="true" />
               <div className="space-y-1">
                 <p className="text-sm font-medium text-slate-800">No recipes match this filter</p>
@@ -693,7 +746,16 @@ export function RecipesView({
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {filteredRecipes.map((recipe) => {
-                const ingredients = parseRecipeIngredients(recipe.ingredientsText);
+                const multiplier = servingsMultipliers[recipe.id] ?? 1;
+                const baseIngredients = parseRecipeIngredients(recipe.ingredientsText);
+                const ingredients = baseIngredients.map((ing) => ({
+                  ...ing,
+                  quantity: scaleIngredientQuantity(ing.quantity, multiplier),
+                }));
+                const scaledServings = Math.max(
+                  1,
+                  Math.round(recipe.servings * multiplier * 10) / 10
+                );
                 const missingIngredients = computeMissingIngredientsForGroceries(
                   ingredients,
                   groceries
@@ -701,16 +763,16 @@ export function RecipesView({
                 const recipeDietaryTags = normalizeDietaryTags(recipe.dietaryTags);
                 const resolvedImg = resolveRecipeImageUrl(recipe.imageUrl);
                 const showPhoto = Boolean(resolvedImg) && !brokenImages[recipe.id];
-                const canDelete = isAdmin || recipe.authorUid === currentUid;
+                const canEditOrDelete = isAdmin || recipe.authorUid === currentUid;
                 const stepsOpen = expandedStepsId === recipe.id;
 
                 return (
                   <article
                     key={recipe.id}
-                    className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col"
+                    className="hearth-card hearth-card-interactive overflow-hidden flex flex-col group"
                   >
                     {/* 4:3 Dish Photo Header */}
-                    <div className="relative aspect-[4/3] bg-slate-100 border-b border-slate-200 overflow-hidden">
+                    <div className="relative aspect-[4/3] bg-slate-100 border-b border-slate-200/80 overflow-hidden">
                       {showPhoto ? (
                         <img
                           src={resolvedImg}
@@ -719,7 +781,7 @@ export function RecipesView({
                           onError={() =>
                             setBrokenImages((prev) => ({ ...prev, [recipe.id]: true }))
                           }
-                          className="w-full h-full object-cover"
+                          className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.02]"
                         />
                       ) : (
                         <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 p-6">
@@ -760,7 +822,7 @@ export function RecipesView({
                               </span>{' '}
                               ·{' '}
                               <span className="font-mono tabular-nums">
-                                {recipe.servings} servings
+                                {scaledServings} servings
                               </span>{' '}
                               · By {recipe.authorName}
                             </p>
@@ -793,24 +855,62 @@ export function RecipesView({
                             )}
                           </div>
 
-                          {canDelete && (
-                            <button
-                              type="button"
-                              onClick={() => void onDeleteRecipe(recipe.id)}
-                              aria-label={`Delete recipe ${recipe.title}`}
-                              className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg cursor-pointer shrink-0"
-                            >
-                              <Trash2 className="w-4 h-4" aria-hidden="true" />
-                            </button>
+                          {canEditOrDelete && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => openEditRecipeModal(recipe)}
+                                aria-label={`Edit recipe ${recipe.title}`}
+                                className="p-1.5 text-slate-400 hover:text-emerald-900 rounded-lg cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void onDeleteRecipe(recipe.id)}
+                                aria-label={`Delete recipe ${recipe.title}`}
+                                className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                            </div>
                           )}
                         </div>
 
-                        {/* Ingredient List */}
+                        {/* Ingredient List + Servings Scaler */}
                         <div className="pt-2 border-t border-slate-100">
-                          <div className="flex items-center justify-between mb-2">
-                            <p className="text-xs font-semibold text-slate-700">
-                              Ingredients ({ingredients.length})
-                            </p>
+                          <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                            <div className="flex items-center gap-2">
+                              <p className="text-xs font-semibold text-slate-700">
+                                Ingredients ({ingredients.length})
+                              </p>
+                              <div
+                                role="group"
+                                aria-label={`Scale ${recipe.title} servings`}
+                                className="inline-flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-md"
+                              >
+                                {[0.5, 1, 2, 3].map((mult) => (
+                                  <button
+                                    key={mult}
+                                    type="button"
+                                    aria-pressed={multiplier === mult}
+                                    onClick={() =>
+                                      setServingsMultipliers((prev) => ({
+                                        ...prev,
+                                        [recipe.id]: mult,
+                                      }))
+                                    }
+                                    className={`px-1.5 py-0.5 text-[10px] font-mono font-medium rounded transition-colors cursor-pointer ${
+                                      multiplier === mult
+                                        ? 'bg-white text-emerald-900 shadow-2xs'
+                                        : 'text-slate-500 hover:text-slate-900'
+                                    }`}
+                                  >
+                                    {mult}×
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
                             {missingIngredients.length === 0 ? (
                               <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-800">
                                 <Check className="w-3 h-3" aria-hidden="true" />
@@ -861,7 +961,7 @@ export function RecipesView({
                             {stepsOpen ? 'Hide cooking steps' : 'Show cooking steps'}
                           </button>
                           {stepsOpen && (
-                            <p className="mt-2 text-xs text-slate-600 whitespace-pre-wrap leading-relaxed bg-slate-50 border border-slate-200 rounded-lg p-3">
+                            <p className="mt-2.5 text-xs text-slate-600 whitespace-pre-wrap leading-relaxed bg-slate-50/90 rounded-lg p-3.5">
                               {recipe.stepsText}
                             </p>
                           )}
@@ -873,7 +973,10 @@ export function RecipesView({
                         <button
                           type="button"
                           onClick={() =>
-                            void onAddIngredientsToGroceries(ingredients, recipe.title)
+                            void onAddIngredientsToGroceries(
+                              ingredients,
+                              multiplier === 1 ? recipe.title : `${recipe.title} (${multiplier}×)`
+                            )
                           }
                           disabled={missingIngredients.length === 0}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-emerald-900 hover:bg-emerald-950 disabled:bg-slate-200 disabled:text-slate-500 rounded-lg transition-colors cursor-pointer"
@@ -925,7 +1028,7 @@ export function RecipesView({
         /* View 2: Weekly Meal Planner */
         <section
           aria-label="Weekly family meal plan"
-          className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+          className="hearth-card overflow-hidden"
         >
           <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
@@ -1112,17 +1215,20 @@ export function RecipesView({
           role="dialog"
           aria-modal="true"
           aria-labelledby="add-recipe-modal-title"
-          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4"
         >
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-xl">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between sticky top-0 bg-white z-10">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-[0_20px_50px_-12px_rgba(15,23,42,0.28)] animate-hearth-modal">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between sticky top-0 bg-white/95 backdrop-blur-xs z-10">
               <h3 id="add-recipe-modal-title" className="font-display text-base font-bold text-slate-900">
-                Add Family Recipe
+                {editingRecipeId ? 'Edit Family Recipe' : 'Add Family Recipe'}
               </h3>
               <button
                 type="button"
-                onClick={() => setAddModalOpen(false)}
-                aria-label="Close add recipe modal"
+                onClick={() => {
+                  setEditingRecipeId(null);
+                  setAddModalOpen(false);
+                }}
+                aria-label="Close recipe modal"
                 className="p-1.5 text-slate-400 hover:text-slate-800 rounded-lg cursor-pointer"
               >
                 <X className="w-4 h-4" aria-hidden="true" />
@@ -1309,9 +1415,9 @@ export function RecipesView({
                   </button>
                 </div>
 
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   {draftIngredients.map((row, idx) => (
-                    <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                    <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
                       <input
                         type="text"
                         value={row.name}
@@ -1322,53 +1428,55 @@ export function RecipesView({
                         }
                         placeholder="Ingredient (e.g. Red Kidney Beans)"
                         aria-label={`Ingredient ${idx + 1} name`}
-                        className="col-span-5 px-2.5 py-1.5 text-xs text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-emerald-800"
+                        className="sm:col-span-5 px-2.5 py-1.5 text-xs text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-emerald-800"
                       />
-                      <input
-                        type="text"
-                        value={row.quantity}
-                        onChange={(e) =>
-                          setDraftIngredients((prev) =>
-                            prev.map((r, i) =>
-                              i === idx ? { ...r, quantity: e.target.value } : r
+                      <div className="grid grid-cols-12 sm:contents gap-2">
+                        <input
+                          type="text"
+                          value={row.quantity}
+                          onChange={(e) =>
+                            setDraftIngredients((prev) =>
+                              prev.map((r, i) =>
+                                i === idx ? { ...r, quantity: e.target.value } : r
+                              )
                             )
-                          )
-                        }
-                        placeholder="Qty (e.g. 2 cups)"
-                        aria-label={`Ingredient ${idx + 1} quantity`}
-                        className="col-span-3 px-2.5 py-1.5 text-xs text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-emerald-800"
-                      />
-                      <select
-                        value={row.category}
-                        onChange={(e) =>
-                          setDraftIngredients((prev) =>
-                            prev.map((r, i) =>
-                              i === idx
-                                ? { ...r, category: e.target.value as GroceryCategory }
-                                : r
+                          }
+                          placeholder="Qty (e.g. 2 cups)"
+                          aria-label={`Ingredient ${idx + 1} quantity`}
+                          className="col-span-5 sm:col-span-3 px-2.5 py-1.5 text-xs text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-emerald-800"
+                        />
+                        <select
+                          value={row.category}
+                          onChange={(e) =>
+                            setDraftIngredients((prev) =>
+                              prev.map((r, i) =>
+                                i === idx
+                                  ? { ...r, category: e.target.value as GroceryCategory }
+                                  : r
+                              )
                             )
-                          )
-                        }
-                        aria-label={`Ingredient ${idx + 1} aisle`}
-                        className="col-span-3 px-2 py-1.5 text-xs text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-emerald-800"
-                      >
-                        {GROCERY_CATEGORIES.map((cat) => (
-                          <option key={cat} value={cat}>
-                            {cat}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        disabled={draftIngredients.length <= 1}
-                        onClick={() =>
-                          setDraftIngredients((prev) => prev.filter((_, i) => i !== idx))
-                        }
-                        aria-label={`Remove ingredient ${idx + 1}`}
-                        className="col-span-1 p-1.5 text-slate-400 hover:text-rose-600 disabled:opacity-30 cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
+                          }
+                          aria-label={`Ingredient ${idx + 1} aisle`}
+                          className="col-span-5 sm:col-span-3 px-2 py-1.5 text-xs text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-emerald-800"
+                        >
+                          {GROCERY_CATEGORIES.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={draftIngredients.length <= 1}
+                          onClick={() =>
+                            setDraftIngredients((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          aria-label={`Remove ingredient ${idx + 1}`}
+                          className="col-span-2 sm:col-span-1 p-1.5 text-slate-400 hover:text-rose-600 disabled:opacity-30 cursor-pointer flex justify-center"
+                        >
+                          <X className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1399,7 +1507,10 @@ export function RecipesView({
               <div className="pt-2 border-t border-slate-200 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setAddModalOpen(false)}
+                  onClick={() => {
+                    setEditingRecipeId(null);
+                    setAddModalOpen(false);
+                  }}
                   className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
                 >
                   Cancel
@@ -1409,7 +1520,11 @@ export function RecipesView({
                   disabled={savingRecipe || newPhotoUploading}
                   className="px-4 py-2 text-xs font-medium text-white bg-emerald-900 hover:bg-emerald-950 disabled:opacity-60 rounded-lg cursor-pointer"
                 >
-                  {savingRecipe ? 'Saving...' : 'Save Recipe'}
+                  {savingRecipe
+                    ? 'Saving...'
+                    : editingRecipeId
+                      ? 'Save Changes'
+                      : 'Save Recipe'}
                 </button>
               </div>
             </form>
@@ -1423,9 +1538,9 @@ export function RecipesView({
           role="dialog"
           aria-modal="true"
           aria-labelledby="plan-meal-modal-title"
-          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4"
         >
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md shadow-xl">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md shadow-[0_20px_50px_-12px_rgba(15,23,42,0.28)] animate-hearth-modal">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <h3 id="plan-meal-modal-title" className="font-display text-base font-bold text-slate-900">
                 Schedule Family Meal

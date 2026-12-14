@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
   Bell,
   CheckSquare,
+  Command,
   LayoutDashboard,
   LogOut,
   MapPin,
@@ -17,23 +18,58 @@ import {
   X,
 } from 'lucide-react';
 import { AccessDeniedScreen } from './components/AccessDeniedScreen';
-import { AnnouncementsView } from './components/AnnouncementsView';
 import { AvatarBadge } from './components/AvatarBadge';
-import { ChoresView } from './components/ChoresView';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { ExpensesView } from './components/ExpensesView';
-import { FamilyAccessView } from './components/FamilyAccessView';
-import { FamilyChatView } from './components/FamilyChatView';
-import { FamilyMapView } from './components/FamilyMapView';
-import { GroceriesView } from './components/GroceriesView';
 import { NotificationCenter } from './components/NotificationCenter';
-import { OverviewView } from './components/OverviewView';
-import { RecipesView } from './components/RecipesView';
+import { QuickJumpModal } from './components/QuickJumpModal';
 import { SignInScreen } from './components/SignInScreen';
-import { SmartSearchView } from './components/SmartSearchView';
 import { useHouseholdHub } from './hooks/useHouseholdHub';
 import type { ActiveTab } from './types';
 import { countUnreadNotifications } from './utils/householdLogic';
+
+const loadOverviewView = () => import('./components/OverviewView');
+const loadFamilyChatView = () => import('./components/FamilyChatView');
+const loadSmartSearchView = () => import('./components/SmartSearchView');
+const loadFamilyMapView = () => import('./components/FamilyMapView');
+const loadGroceriesView = () => import('./components/GroceriesView');
+const loadRecipesView = () => import('./components/RecipesView');
+const loadChoresView = () => import('./components/ChoresView');
+const loadExpensesView = () => import('./components/ExpensesView');
+const loadAnnouncementsView = () => import('./components/AnnouncementsView');
+const loadFamilyAccessView = () => import('./components/FamilyAccessView');
+
+const OverviewView = lazy(() => loadOverviewView().then((m) => ({ default: m.OverviewView })));
+const FamilyChatView = lazy(() => loadFamilyChatView().then((m) => ({ default: m.FamilyChatView })));
+const SmartSearchView = lazy(() => loadSmartSearchView().then((m) => ({ default: m.SmartSearchView })));
+const FamilyMapView = lazy(() => loadFamilyMapView().then((m) => ({ default: m.FamilyMapView })));
+const GroceriesView = lazy(() => loadGroceriesView().then((m) => ({ default: m.GroceriesView })));
+const RecipesView = lazy(() => loadRecipesView().then((m) => ({ default: m.RecipesView })));
+const ChoresView = lazy(() => loadChoresView().then((m) => ({ default: m.ChoresView })));
+const ExpensesView = lazy(() => loadExpensesView().then((m) => ({ default: m.ExpensesView })));
+const AnnouncementsView = lazy(() => loadAnnouncementsView().then((m) => ({ default: m.AnnouncementsView })));
+const FamilyAccessView = lazy(() => loadFamilyAccessView().then((m) => ({ default: m.FamilyAccessView })));
+
+const PRELOAD_BY_TAB: Record<ActiveTab, () => Promise<unknown>> = {
+  overview: loadOverviewView,
+  chat: loadFamilyChatView,
+  search: loadSmartSearchView,
+  map: loadFamilyMapView,
+  groceries: loadGroceriesView,
+  recipes: loadRecipesView,
+  chores: loadChoresView,
+  expenses: loadExpensesView,
+  announcements: loadAnnouncementsView,
+  family: loadFamilyAccessView,
+};
+
+function ViewSkeleton() {
+  return (
+    <div className="space-y-4" aria-busy="true" aria-label="Loading section">
+      <div className="h-24 hearth-card animate-pulse" />
+      <div className="h-64 hearth-card animate-pulse" />
+    </div>
+  );
+}
 
 const NAV_ITEMS: { id: ActiveTab; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -56,12 +92,29 @@ function HearthAppContent() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [quickJumpOpen, setQuickJumpOpen] = useState(false);
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
 
   useEffect(() => {
     const handleQuota = () => setGmpQuotaExceeded(true);
     window.addEventListener('gmp-quota-exceeded', handleQuota);
     return () => window.removeEventListener('gmp-quota-exceeded', handleQuota);
+  }, []);
+
+  useEffect(() => {
+    const handleShortcut = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setNotifOpen(false);
+        setQuickJumpOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
+  }, []);
+
+  const preloadTab = useCallback((tab: ActiveTab) => {
+    void PRELOAD_BY_TAB[tab]?.();
   }, []);
 
   if (hub.accessState === 'loading' || hub.accessState === 'checking_access') {
@@ -99,6 +152,9 @@ function HearthAppContent() {
   }
 
   const currentUser = hub.activeUser!;
+  const currentMember = hub.members.find((m) => m.uid === currentUser.uid);
+  const displayName = currentMember?.displayName || currentUser.displayName;
+  const avatarColor = currentMember?.avatarColor || 'spruce';
   const unreadAlerts = countUnreadNotifications(hub.notifications, currentUser.uid);
   const activeNavMeta = NAV_ITEMS.find((n) => n.id === activeTab) || NAV_ITEMS[0];
 
@@ -109,19 +165,25 @@ function HearthAppContent() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
+    <div className="min-h-screen bg-[#f6f8fa] flex">
       {/* Desktop Sidebar */}
       <aside
         aria-label="Household navigation"
-        className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-slate-200"
+        className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-slate-200/90"
       >
-        <div className="h-16 px-6 flex items-center border-b border-slate-200">
+        <div className="h-16 px-5 flex items-center gap-2.5 border-b border-slate-200/80">
+          <span
+            aria-hidden="true"
+            className="w-7 h-7 rounded-lg bg-emerald-900 text-white font-display font-bold text-sm flex items-center justify-center shadow-2xs shrink-0"
+          >
+            H
+          </span>
           <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
             Hearth
           </span>
         </div>
 
-        <nav className="flex-1 px-3 py-5 space-y-1">
+        <nav className="flex-1 px-3 py-5 space-y-1 overflow-y-auto">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -129,28 +191,33 @@ function HearthAppContent() {
               <button
                 key={item.id}
                 type="button"
+                onMouseEnter={() => preloadTab(item.id)}
+                onFocus={() => preloadTab(item.id)}
                 onClick={() => handleSelectTab(item.id)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-all duration-150 whitespace-nowrap cursor-pointer ${
                   isActive
-                    ? 'bg-emerald-900 text-white'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                    ? 'bg-emerald-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <Icon
+                  className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-100' : 'text-slate-500'}`}
+                  aria-hidden="true"
+                />
                 <span>{item.label}</span>
               </button>
             );
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-200">
+        <div className="p-4 border-t border-slate-200/80 bg-slate-50/50">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <AvatarBadge name={currentUser.displayName} color="spruce" size="sm" />
+              <AvatarBadge name={displayName} color={avatarColor} size="sm" />
               <div className="min-w-0">
                 <p className="text-sm font-medium text-slate-900 truncate">
-                  {currentUser.displayName}
+                  {displayName}
                 </p>
                 <p className="text-xs text-slate-500 truncate">
                   {currentUser.isAdmin ? 'Family Admin' : 'Family Member'}
@@ -161,7 +228,7 @@ function HearthAppContent() {
               type="button"
               onClick={hub.signOutUser}
               aria-label="Sign out"
-              className="p-2 text-slate-400 hover:text-slate-800 rounded-lg transition-colors cursor-pointer"
+              className="p-2 text-slate-400 hover:text-slate-900 hover:bg-white rounded-lg transition-colors cursor-pointer"
             >
               <LogOut className="w-4 h-4" aria-hidden="true" />
             </button>
@@ -173,18 +240,26 @@ function HearthAppContent() {
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-900/40"
+            className="fixed inset-0 bg-slate-900/45 backdrop-blur-[2px]"
             onClick={() => setMobileMenuOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative w-64 max-w-[80vw] bg-white h-full flex flex-col border-r border-slate-200 z-10">
-            <div className="h-14 px-5 flex items-center justify-between border-b border-slate-200">
-              <span className="font-display text-lg font-bold text-slate-900">Hearth</span>
+          <aside className="relative w-72 max-w-[82vw] bg-white h-full flex flex-col border-r border-slate-200 shadow-xl z-10 animate-hearth-view">
+            <div className="h-14 px-5 flex items-center justify-between border-b border-slate-200/80">
+              <div className="flex items-center gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className="w-6 h-6 rounded-md bg-emerald-900 text-white font-display font-bold text-xs flex items-center justify-center shrink-0"
+                >
+                  H
+                </span>
+                <span className="font-display text-lg font-bold text-slate-900">Hearth</span>
+              </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label="Close navigation menu"
-                className="p-2 text-slate-500 hover:text-slate-900 cursor-pointer"
+                className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
@@ -200,24 +275,30 @@ function HearthAppContent() {
                     onClick={() => handleSelectTab(item.id)}
                     className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
                       isActive
-                        ? 'bg-emerald-900 text-white'
+                        ? 'bg-emerald-900 text-white shadow-xs'
                         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                     }`}
                   >
-                    <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-100' : 'text-slate-500'}`}
+                      aria-hidden="true"
+                    />
                     <span>{item.label}</span>
                   </button>
                 );
               })}
             </nav>
-            <div className="p-4 border-t border-slate-200 flex items-center justify-between">
-              <span className="text-sm font-medium text-slate-800 truncate">
-                {currentUser.displayName}
-              </span>
+            <div className="p-4 border-t border-slate-200/80 bg-slate-50/50 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <AvatarBadge name={displayName} color={avatarColor} size="sm" />
+                <span className="text-sm font-medium text-slate-800 truncate">
+                  {displayName}
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={hub.signOutUser}
-                className="text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-white border border-slate-200 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Sign out
               </button>
@@ -228,14 +309,14 @@ function HearthAppContent() {
 
       {/* Main Content Workspace */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
-        {/* Clean Single-Row Top Bar (Breadcrumb + Notification Bell) */}
-        <header className="sticky top-0 z-30 h-14 lg:h-16 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+        {/* Clean Single-Row Top Bar (Breadcrumb + Quick Jump + Notification Bell) */}
+        <header className="sticky top-0 z-30 h-14 lg:h-16 bg-white/90 backdrop-blur-md border-b border-slate-200/90 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 rounded-lg cursor-pointer"
+              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
             >
               <Menu className="w-5 h-5" aria-hidden="true" />
             </button>
@@ -256,6 +337,22 @@ function HearthAppContent() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={() => {
+                setNotifOpen(false);
+                setQuickJumpOpen(true);
+              }}
+              aria-label="Open quick jump navigation"
+              className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Search className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+              <span className="hidden sm:inline">Quick jump</span>
+              <kbd className="hidden md:inline-flex items-center gap-0.5 text-[10px] font-mono text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded">
+                <Command className="w-2.5 h-2.5" aria-hidden="true" />K
+              </kbd>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setNotifOpen((prev) => !prev)}
               aria-label={
                 unreadAlerts > 0
@@ -263,9 +360,16 @@ function HearthAppContent() {
                   : 'Open chore alerts'
               }
               aria-expanded={notifOpen}
-              className="relative inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              className={`relative inline-flex items-center gap-2 px-3 py-2 text-xs font-medium border rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                notifOpen
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                  : 'text-slate-700 bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50'
+              }`}
             >
-              <Bell className="w-4 h-4 text-slate-600" aria-hidden="true" />
+              <Bell
+                className={`w-4 h-4 ${unreadAlerts > 0 ? 'text-emerald-800' : 'text-slate-600'}`}
+                aria-hidden="true"
+              />
               <span className="hidden sm:inline">Alerts</span>
               {unreadAlerts > 0 && (
                 <span className="font-mono tabular-nums text-xs font-semibold text-emerald-900">
@@ -310,196 +414,214 @@ function HearthAppContent() {
 
         <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8">
           {!hub.dataLoaded ? (
-            <div className="space-y-4">
-              <div className="h-24 bg-white border border-slate-200 rounded-xl animate-pulse" />
-              <div className="h-64 bg-white border border-slate-200 rounded-xl animate-pulse" />
-            </div>
+            <ViewSkeleton />
           ) : (
-            <>
-              {activeTab === 'overview' && (
-                <OverviewView
-                  household={hub.household}
-                  currentUid={currentUser.uid}
-                  isAdmin={currentUser.isAdmin}
-                  members={hub.members}
-                  groceries={hub.groceries}
-                  chores={hub.chores}
-                  announcements={hub.announcements}
-                  expenses={hub.expenses}
-                  recipes={hub.recipes}
-                  mealPlans={hub.mealPlans}
-                  liveLocations={hub.liveLocations}
-                  onNavigate={handleSelectTab}
-                  onToggleGrocery={hub.toggleGrocery}
-                  onToggleChore={hub.toggleChoreStatus}
-                  onLoadStarterItems={hub.loadStarterItems}
-                />
-              )}
+            <Suspense fallback={<ViewSkeleton />}>
+              <div key={activeTab} className="animate-hearth-view">
+                {activeTab === 'overview' && (
+                  <OverviewView
+                    household={hub.household}
+                    currentUid={currentUser.uid}
+                    isAdmin={currentUser.isAdmin}
+                    members={hub.members}
+                    groceries={hub.groceries}
+                    chores={hub.chores}
+                    announcements={hub.announcements}
+                    expenses={hub.expenses}
+                    recipes={hub.recipes}
+                    mealPlans={hub.mealPlans}
+                    liveLocations={hub.liveLocations}
+                    onNavigate={handleSelectTab}
+                    onToggleGrocery={hub.toggleGrocery}
+                    onToggleChore={hub.toggleChoreStatus}
+                    onLoadStarterItems={hub.loadStarterItems}
+                  />
+                )}
 
-              {activeTab === 'chat' && (
-                <FamilyChatView
-                  currentUid={currentUser.uid}
-                  isAdmin={currentUser.isAdmin}
-                  members={hub.members}
-                  messages={hub.messages}
-                  groceries={hub.groceries}
-                  chores={hub.chores}
-                  expenses={hub.expenses}
-                  announcements={hub.announcements}
-                  recipes={hub.recipes}
-                  onSendMessage={hub.sendChatMessage}
-                  onDeleteMessage={hub.deleteChatMessage}
-                  onNavigate={handleSelectTab}
-                />
-              )}
+                {activeTab === 'chat' && (
+                  <FamilyChatView
+                    currentUid={currentUser.uid}
+                    isAdmin={currentUser.isAdmin}
+                    members={hub.members}
+                    messages={hub.messages}
+                    groceries={hub.groceries}
+                    chores={hub.chores}
+                    expenses={hub.expenses}
+                    announcements={hub.announcements}
+                    recipes={hub.recipes}
+                    onSendMessage={hub.sendChatMessage}
+                    onDeleteMessage={hub.deleteChatMessage}
+                    onNavigate={handleSelectTab}
+                  />
+                )}
 
-              {activeTab === 'search' && (
-                <SmartSearchView
-                  previewMode={hub.previewMode}
-                  groceries={hub.groceries}
-                  chores={hub.chores}
-                  expenses={hub.expenses}
-                  announcements={hub.announcements}
-                  messages={hub.messages}
-                  recipes={hub.recipes}
-                  onNavigate={handleSelectTab}
-                />
-              )}
+                {activeTab === 'search' && (
+                  <SmartSearchView
+                    previewMode={hub.previewMode}
+                    groceries={hub.groceries}
+                    chores={hub.chores}
+                    expenses={hub.expenses}
+                    announcements={hub.announcements}
+                    messages={hub.messages}
+                    recipes={hub.recipes}
+                    onNavigate={handleSelectTab}
+                  />
+                )}
 
-              {activeTab === 'map' && (
-                <FamilyMapView
-                  previewMode={hub.previewMode}
-                  currentUid={currentUser.uid}
-                  currentUserName={currentUser.displayName}
-                  householdName={hub.household?.name || 'our home'}
-                  pendingGroceryCount={hub.groceries.filter((g) => !g.checked).length}
-                  liveLocations={hub.liveLocations}
-                  locationBusy={hub.locationBusy}
-                  locationError={hub.locationError}
-                  onStartLiveSharing={hub.startLiveLocationSharing}
-                  onStopLiveSharing={hub.stopLiveLocationSharing}
-                  onUpdateStatusNote={hub.updateLiveLocationNote}
-                  onRefreshLivePin={hub.refreshLiveLocationNow}
-                  onShareLivePinToChat={async (loc) => {
-                    const noteText = loc.statusNote ? ` — "${loc.statusNote}"` : '';
-                    await hub.sendChatMessage({
-                      text: `Shared live check-in for ${loc.displayName}${noteText}`,
-                      sharedType: 'location',
-                      sharedRefId: loc.uid,
-                      sharedTitle: `${loc.displayName}'s Live Pin`,
-                      sharedMeta: `${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)}${loc.statusNote ? ` · ${loc.statusNote}` : ''}`,
-                    });
-                    handleSelectTab('chat');
-                  }}
-                  onSharePlaceToChat={async ({ name, address }) => {
-                    const summary = address ? `${name} — ${address}` : name;
-                    await hub.sendChatMessage({
-                      text: `Shared place from Neighborhood Map: ${summary}`,
-                      sharedType: 'none',
-                      sharedRefId: '',
-                      sharedTitle: '',
-                      sharedMeta: '',
-                    });
-                    handleSelectTab('chat');
-                  }}
-                />
-              )}
+                {activeTab === 'map' && (
+                  <FamilyMapView
+                    previewMode={hub.previewMode}
+                    currentUid={currentUser.uid}
+                    currentUserName={displayName}
+                    householdName={hub.household?.name || 'our home'}
+                    pendingGroceryCount={hub.groceries.filter((g) => !g.checked).length}
+                    liveLocations={hub.liveLocations}
+                    locationBusy={hub.locationBusy}
+                    locationError={hub.locationError}
+                    onStartLiveSharing={hub.startLiveLocationSharing}
+                    onStopLiveSharing={hub.stopLiveLocationSharing}
+                    onUpdateStatusNote={hub.updateLiveLocationNote}
+                    onRefreshLivePin={hub.refreshLiveLocationNow}
+                    onShareLivePinToChat={async (loc) => {
+                      const noteText = loc.statusNote ? ` — "${loc.statusNote}"` : '';
+                      await hub.sendChatMessage({
+                        text: `Shared live check-in for ${loc.displayName}${noteText}`,
+                        sharedType: 'location',
+                        sharedRefId: loc.uid,
+                        sharedTitle: `${loc.displayName}'s Live Pin`,
+                        sharedMeta: `${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)}${loc.statusNote ? ` · ${loc.statusNote}` : ''}`,
+                      });
+                      handleSelectTab('chat');
+                    }}
+                    onSharePlaceToChat={async ({ name, address }) => {
+                      const summary = address ? `${name} — ${address}` : name;
+                      await hub.sendChatMessage({
+                        text: `Shared place from Neighborhood Map: ${summary}`,
+                        sharedType: 'none',
+                        sharedRefId: '',
+                        sharedTitle: '',
+                        sharedMeta: '',
+                      });
+                      handleSelectTab('chat');
+                    }}
+                  />
+                )}
 
-              {activeTab === 'groceries' && (
-                <GroceriesView
-                  groceries={hub.groceries}
-                  onAddGrocery={hub.addGrocery}
-                  onToggleGrocery={hub.toggleGrocery}
-                  onDeleteGrocery={hub.deleteGrocery}
-                  onClearChecked={hub.clearCheckedGroceries}
-                />
-              )}
+                {activeTab === 'groceries' && (
+                  <GroceriesView
+                    currentUid={currentUser.uid}
+                    isAdmin={currentUser.isAdmin}
+                    groceries={hub.groceries}
+                    onAddGrocery={hub.addGrocery}
+                    onToggleGrocery={hub.toggleGrocery}
+                    onUpdateGrocery={hub.updateGrocery}
+                    onCheckAllRemaining={hub.checkAllRemainingGroceries}
+                    onDeleteGrocery={hub.deleteGrocery}
+                    onClearChecked={hub.clearCheckedGroceries}
+                  />
+                )}
 
-              {activeTab === 'recipes' && (
-                <RecipesView
-                  previewMode={hub.previewMode}
-                  currentUid={currentUser.uid}
-                  isAdmin={currentUser.isAdmin}
-                  members={hub.members}
-                  recipes={hub.recipes}
-                  mealPlans={hub.mealPlans}
-                  groceries={hub.groceries}
-                  onUploadRecipeImage={hub.uploadRecipeImage}
-                  onAddRecipe={hub.addRecipe}
-                  onUpdateRecipePhoto={hub.updateRecipePhoto}
-                  onDeleteRecipe={hub.deleteRecipe}
-                  onAddIngredientsToGroceries={hub.addIngredientsToGroceries}
-                  onSaveMealPlanEntry={hub.saveMealPlanEntry}
-                  onDeleteMealPlanEntry={hub.deleteMealPlanEntry}
-                  onShareRecipeToChat={async (recipe) => {
-                    await hub.sendChatMessage({
-                      text: `Shared family recipe: ${recipe.title}`,
-                      sharedType: 'recipe',
-                      sharedRefId: recipe.id,
-                      sharedTitle: recipe.title,
-                      sharedMeta: `${recipe.mealCategory} · ${recipe.prepMinutes} min · ${recipe.servings} servings`,
-                    });
-                    handleSelectTab('chat');
-                  }}
-                />
-              )}
+                {activeTab === 'recipes' && (
+                  <RecipesView
+                    previewMode={hub.previewMode}
+                    currentUid={currentUser.uid}
+                    isAdmin={currentUser.isAdmin}
+                    members={hub.members}
+                    recipes={hub.recipes}
+                    mealPlans={hub.mealPlans}
+                    groceries={hub.groceries}
+                    onUploadRecipeImage={hub.uploadRecipeImage}
+                    onAddRecipe={hub.addRecipe}
+                    onUpdateRecipe={hub.updateRecipe}
+                    onUpdateRecipePhoto={hub.updateRecipePhoto}
+                    onDeleteRecipe={hub.deleteRecipe}
+                    onAddIngredientsToGroceries={hub.addIngredientsToGroceries}
+                    onSaveMealPlanEntry={hub.saveMealPlanEntry}
+                    onDeleteMealPlanEntry={hub.deleteMealPlanEntry}
+                    onShareRecipeToChat={async (recipe) => {
+                      await hub.sendChatMessage({
+                        text: `Shared family recipe: ${recipe.title}`,
+                        sharedType: 'recipe',
+                        sharedRefId: recipe.id,
+                        sharedTitle: recipe.title,
+                        sharedMeta: `${recipe.mealCategory} · ${recipe.prepMinutes} min · ${recipe.servings} servings`,
+                      });
+                      handleSelectTab('chat');
+                    }}
+                  />
+                )}
 
-              {activeTab === 'chores' && (
-                <ChoresView
-                  household={hub.household}
-                  currentUid={currentUser.uid}
-                  isAdmin={currentUser.isAdmin}
-                  members={hub.members}
-                  chores={hub.chores}
-                  onAddChore={hub.addChore}
-                  onToggleChore={hub.toggleChoreStatus}
-                  onReassignChore={hub.reassignChore}
-                  onRotateWeek={hub.rotateWeeklyChores}
-                  onDeleteChore={hub.deleteChore}
-                />
-              )}
+                {activeTab === 'chores' && (
+                  <ChoresView
+                    household={hub.household}
+                    currentUid={currentUser.uid}
+                    isAdmin={currentUser.isAdmin}
+                    members={hub.members}
+                    chores={hub.chores}
+                    onAddChore={hub.addChore}
+                    onToggleChore={hub.toggleChoreStatus}
+                    onUpdateChore={hub.updateChore}
+                    onReassignChore={hub.reassignChore}
+                    onRotateWeek={hub.rotateWeeklyChores}
+                    onDeleteChore={hub.deleteChore}
+                  />
+                )}
 
-              {activeTab === 'expenses' && (
-                <ExpensesView
-                  currentUid={currentUser.uid}
-                  isAdmin={currentUser.isAdmin}
-                  members={hub.members}
-                  expenses={hub.expenses}
-                  onAddExpense={hub.addExpense}
-                  onDeleteExpense={hub.deleteExpense}
-                />
-              )}
+                {activeTab === 'expenses' && (
+                  <ExpensesView
+                    currentUid={currentUser.uid}
+                    isAdmin={currentUser.isAdmin}
+                    members={hub.members}
+                    expenses={hub.expenses}
+                    onAddExpense={hub.addExpense}
+                    onDeleteExpense={hub.deleteExpense}
+                  />
+                )}
 
-              {activeTab === 'announcements' && (
-                <AnnouncementsView
-                  currentUid={currentUser.uid}
-                  isAdmin={currentUser.isAdmin}
-                  members={hub.members}
-                  announcements={hub.announcements}
-                  onAddAnnouncement={hub.addAnnouncement}
-                  onToggleAck={hub.toggleAcknowledgeAnnouncement}
-                  onTogglePin={hub.togglePinAnnouncement}
-                  onDeleteAnnouncement={hub.deleteAnnouncement}
-                />
-              )}
+                {activeTab === 'announcements' && (
+                  <AnnouncementsView
+                    currentUid={currentUser.uid}
+                    isAdmin={currentUser.isAdmin}
+                    members={hub.members}
+                    announcements={hub.announcements}
+                    onAddAnnouncement={hub.addAnnouncement}
+                    onToggleAck={hub.toggleAcknowledgeAnnouncement}
+                    onTogglePin={hub.togglePinAnnouncement}
+                    onDeleteAnnouncement={hub.deleteAnnouncement}
+                  />
+                )}
 
-              {activeTab === 'family' && (
-                <FamilyAccessView
-                  household={hub.household}
-                  isAdmin={currentUser.isAdmin}
-                  members={hub.members}
-                  invites={hub.invites}
-                  fcmStatus={hub.fcmStatus}
-                  onInviteMember={hub.inviteFamilyMember}
-                  onRemoveInvite={hub.removeFamilyInvite}
-                  onUpdateHouseholdName={hub.updateHouseholdName}
-                  onEnableNotifications={hub.enableChoreNotifications}
-                />
-              )}
-            </>
+                {activeTab === 'family' && (
+                  <FamilyAccessView
+                    household={hub.household}
+                    currentUid={currentUser.uid}
+                    isAdmin={currentUser.isAdmin}
+                    members={hub.members}
+                    invites={hub.invites}
+                    fcmStatus={hub.fcmStatus}
+                    onInviteMember={hub.inviteFamilyMember}
+                    onRemoveInvite={hub.removeFamilyInvite}
+                    onUpdateHouseholdName={hub.updateHouseholdName}
+                    onUpdateProfile={hub.updateMemberProfile}
+                    onEnableNotifications={hub.enableChoreNotifications}
+                  />
+                )}
+              </div>
+            </Suspense>
           )}
         </main>
       </div>
+
+      {/* Quick Jump Command Modal (Cmd/Ctrl + K) */}
+      <QuickJumpModal
+        open={quickJumpOpen}
+        onClose={() => setQuickJumpOpen(false)}
+        onSelectTab={handleSelectTab}
+        groceries={hub.groceries}
+        chores={hub.chores}
+        recipes={hub.recipes}
+        announcements={hub.announcements}
+      />
 
       {/* Real-time Chore Alerts Popover */}
       <NotificationCenter
@@ -518,7 +640,7 @@ function HearthAppContent() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 right-4 z-50 max-w-sm bg-slate-900 text-white px-4 py-3 rounded-xl shadow-lg flex items-start justify-between gap-3"
+          className="fixed bottom-4 right-4 z-50 max-w-sm bg-slate-900 text-white px-4 py-3 rounded-xl border border-slate-800 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.35)] flex items-start justify-between gap-3 animate-hearth-modal"
         >
           <div>
             <p className="text-xs font-semibold text-emerald-300">{hub.liveToast.title}</p>
@@ -528,7 +650,7 @@ function HearthAppContent() {
             type="button"
             onClick={hub.dismissToast}
             aria-label="Dismiss notification"
-            className="p-1 text-slate-400 hover:text-white cursor-pointer"
+            className="p-1 text-slate-400 hover:text-white rounded-md cursor-pointer"
           >
             <X className="w-3.5 h-3.5" aria-hidden="true" />
           </button>

@@ -33,7 +33,7 @@ export function NotificationCenter({
     <div
       role="dialog"
       aria-label="Chore notifications"
-      className="fixed right-4 top-16 z-40 w-[calc(100vw-2rem)] max-w-sm bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden"
+      className="fixed right-4 top-16 lg:top-[72px] z-40 w-[calc(100vw-2rem)] max-w-sm bg-white border border-slate-200/95 rounded-xl shadow-[0_14px_34px_-10px_rgba(15,23,42,0.16)] overflow-hidden animate-hearth-modal"
     >
       <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">

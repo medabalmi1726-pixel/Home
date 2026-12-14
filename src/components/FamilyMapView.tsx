@@ -664,7 +664,7 @@ function FamilyMapWorkspace({
       {/* Opt-In Live Family Location Control Strip */}
       <section
         aria-label="Family live location sharing"
-        className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4"
+        className="hearth-card p-4 sm:p-5 space-y-4"
       >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
@@ -812,7 +812,7 @@ function FamilyMapWorkspace({
       </section>
 
       {/* Controls Bar: Autocomplete + Category Quick Find */}
-      <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+      <section className="hearth-card p-4 space-y-3">
         <div className="relative">
           <label htmlFor="family-map-place-search" className="sr-only">
             Search for a store, market, or address
@@ -913,7 +913,7 @@ function FamilyMapWorkspace({
 
       {/* Map + Live Results Split Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="lg:col-span-2 hearth-card overflow-hidden">
           <div className="h-[440px] lg:h-[540px] w-full relative">
             {apiStatus === APILoadingStatus.FAILED || apiStatus === APILoadingStatus.AUTH_FAILURE ? (
               <div className="h-full flex flex-col items-center justify-center p-6 text-center bg-slate-50">
@@ -978,7 +978,7 @@ function FamilyMapWorkspace({
         {/* Places Sidebar */}
         <section
           aria-label="Discovered places"
-          className="bg-white border border-slate-200 rounded-xl flex flex-col max-h-[540px] overflow-hidden"
+          className="hearth-card flex flex-col max-h-[540px] overflow-hidden"
         >
           <div className="px-4 py-3.5 border-b border-slate-200 flex items-center justify-between">
             <h3 className="text-sm font-semibold text-slate-900">Nearby Places</h3>
@@ -1098,7 +1098,7 @@ function FamilyMapWorkspace({
       {savedPlaces.length > 0 && (
         <section
           aria-label="Saved family places"
-          className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+          className="hearth-card overflow-hidden"
         >
           <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
             <div>
@@ -1148,7 +1148,7 @@ export function FamilyMapView(props: FamilyMapViewProps) {
 
   if (!apiKey) {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-2">
+      <div className="hearth-card p-8 text-center space-y-2">
         <MapPin className="w-6 h-6 text-slate-400 mx-auto" aria-hidden="true" />
         <h2 className="font-display text-lg font-bold text-slate-900">Google Maps Not Configured</h2>
         <p className="text-sm text-slate-500 max-w-md mx-auto">

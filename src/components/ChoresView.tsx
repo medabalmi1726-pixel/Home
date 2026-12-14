@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Bell, Check, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Bell, Check, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import type { ChoreItem, ChoreRoom, DayOfWeek, FamilyMember, HouseholdDoc } from '../types';
 import {
   CHORE_ROOMS,
@@ -25,6 +25,17 @@ interface ChoresViewProps {
     notes: string;
   }) => Promise<void>;
   onToggleChore: (chore: ChoreItem) => Promise<void>;
+  onUpdateChore: (
+    chore: ChoreItem,
+    input: {
+      title: string;
+      room: ChoreRoom;
+      dayOfWeek: DayOfWeek;
+      rotatesWeekly: boolean;
+      assignedMemberUid: string;
+      notes: string;
+    }
+  ) => Promise<void>;
   onReassignChore: (chore: ChoreItem, newMemberUid: string) => Promise<void>;
   onRotateWeek: () => Promise<void>;
   onDeleteChore: (choreId: string) => Promise<void>;
@@ -38,11 +49,14 @@ export function ChoresView({
   chores,
   onAddChore,
   onToggleChore,
+  onUpdateChore,
   onReassignChore,
   onRotateWeek,
   onDeleteChore,
 }: ChoresViewProps) {
   const [showAddForm, setShowAddForm] = useState(false);
+  const [editingChore, setEditingChore] = useState<ChoreItem | null>(null);
+
   const [title, setTitle] = useState('');
   const [room, setRoom] = useState<ChoreRoom>('Kitchen');
   const [dayOfWeek, setDayOfWeek] = useState<DayOfWeek>('Mon');
@@ -56,24 +70,67 @@ export function ChoresView({
   const [rotating, setRotating] = useState(false);
 
   const [memberFilter, setMemberFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'done'>('all');
+  const [roomFilter, setRoomFilter] = useState<'All' | ChoreRoom>('All');
 
   const memberMap = useMemo(
     () => new Map(members.map((m) => [m.uid, m])),
     [members]
   );
 
+  const memberProgress = useMemo(() => {
+    return members.map((m) => {
+      const assigned = chores.filter((c) => c.assignedMemberUid === m.uid);
+      const done = assigned.filter((c) => c.status === 'done').length;
+      return {
+        member: m,
+        assignedCount: assigned.length,
+        doneCount: done,
+        pct: assigned.length > 0 ? Math.round((done / assigned.length) * 100) : 0,
+      };
+    });
+  }, [members, chores]);
+
   const filteredChores = useMemo(() => {
-    if (memberFilter === 'all') return chores;
-    if (memberFilter === 'mine') {
-      return chores.filter((c) => c.assignedMemberUid === currentUid);
-    }
-    return chores.filter((c) => c.assignedMemberUid === memberFilter);
-  }, [chores, memberFilter, currentUid]);
+    return chores.filter((c) => {
+      if (memberFilter === 'mine' && c.assignedMemberUid !== currentUid) return false;
+      if (memberFilter !== 'all' && memberFilter !== 'mine' && c.assignedMemberUid !== memberFilter) {
+        return false;
+      }
+      if (statusFilter !== 'all' && c.status !== statusFilter) return false;
+      if (roomFilter !== 'All' && c.room !== roomFilter) return false;
+      return true;
+    });
+  }, [chores, memberFilter, statusFilter, roomFilter, currentUid]);
 
   const doneCount = chores.filter((c) => c.status === 'done').length;
   const pct = chores.length > 0 ? Math.round((doneCount / chores.length) * 100) : 0;
 
-  async function handleAddSubmit(e: FormEvent) {
+  function openNewChoreForm() {
+    setEditingChore(null);
+    setTitle('');
+    setRoom('Kitchen');
+    setDayOfWeek('Mon');
+    setRotatesWeekly(true);
+    setAssignedMemberUid(members[0]?.uid || currentUid);
+    setNotes('');
+    setFormError(null);
+    setShowAddForm((prev) => (editingChore ? true : !prev));
+  }
+
+  function openEditChoreForm(chore: ChoreItem) {
+    setEditingChore(chore);
+    setTitle(chore.title);
+    setRoom(chore.room);
+    setDayOfWeek(chore.dayOfWeek);
+    setRotatesWeekly(chore.rotatesWeekly);
+    setAssignedMemberUid(chore.assignedMemberUid);
+    setNotes(chore.notes);
+    setFormError(null);
+    setShowAddForm(true);
+  }
+
+  async function handleFormSubmit(e: FormEvent) {
     e.preventDefault();
     setFormError(null);
     const targetUid = assignedMemberUid || members[0]?.uid || currentUid;
@@ -91,12 +148,20 @@ export function ChoresView({
 
     setSubmitting(true);
     try {
-      await onAddChore({
-        ...result.data,
-        rotatesWeekly,
-      });
+      if (editingChore) {
+        await onUpdateChore(editingChore, {
+          ...result.data,
+          rotatesWeekly,
+        });
+      } else {
+        await onAddChore({
+          ...result.data,
+          rotatesWeekly,
+        });
+      }
       setTitle('');
       setNotes('');
+      setEditingChore(null);
       setShowAddForm(false);
     } finally {
       setSubmitting(false);
@@ -115,7 +180,7 @@ export function ChoresView({
   return (
     <div className="space-y-6">
       {/* Weekly rotation header bar */}
-      <section className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <section className="hearth-card p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-slate-500">
             Active Chore Week · Rotation #{household?.rotationCount ?? 0}
@@ -126,7 +191,7 @@ export function ChoresView({
           <div className="flex items-center gap-3 pt-1">
             <div className="w-40 h-2 bg-slate-100 rounded-full overflow-hidden">
               <div
-                className="h-full bg-emerald-800 rounded-full transition-all"
+                className="h-full bg-emerald-800 rounded-full transition-[width] duration-300 ease-out"
                 style={{ width: `${pct}%` }}
               />
             </div>
@@ -139,11 +204,11 @@ export function ChoresView({
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
-            onClick={() => setShowAddForm((prev) => !prev)}
+            onClick={openNewChoreForm}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
           >
             <Plus className="w-4 h-4" aria-hidden="true" />
-            {showAddForm ? 'Close Form' : 'Add Chore'}
+            {showAddForm && !editingChore ? 'Close Form' : 'Add Chore'}
           </button>
 
           <button
@@ -158,13 +223,81 @@ export function ChoresView({
         </div>
       </section>
 
-      {/* Add Chore Form */}
+      {/* Member Weekly Completion Strip */}
+      {members.length > 0 && chores.length > 0 && (
+        <section className="hearth-card p-5">
+          <div className="flex items-center justify-between gap-3 mb-3.5">
+            <h3 className="font-display text-sm font-semibold text-slate-900">
+              Weekly Completion by Member
+            </h3>
+            <p className="hidden sm:inline-flex items-center gap-1.5 text-xs text-slate-500">
+              <Bell className="w-3.5 h-3.5 text-emerald-800" aria-hidden="true" />
+              Reassigning or completing a chore alerts family members instantly.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {memberProgress.map((item) => (
+              <button
+                key={item.member.uid}
+                type="button"
+                onClick={() =>
+                  setMemberFilter((curr) =>
+                    curr === item.member.uid ? 'all' : item.member.uid
+                  )
+                }
+                className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                  memberFilter === item.member.uid
+                    ? 'bg-emerald-50/70 border-emerald-300'
+                    : 'bg-slate-50/60 border-slate-200/80 hover:bg-white'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <AvatarBadge
+                      name={item.member.displayName}
+                      color={item.member.avatarColor}
+                      size="sm"
+                    />
+                    <span className="text-xs font-semibold text-slate-900 truncate">
+                      {item.member.displayName}
+                    </span>
+                  </div>
+                  <span className="text-xs font-mono tabular-nums text-slate-600 shrink-0">
+                    {item.doneCount}/{item.assignedCount}
+                  </span>
+                </div>
+                <div className="mt-2 h-1.5 w-full bg-slate-200/80 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-800 rounded-full transition-[width] duration-300 ease-out"
+                    style={{ width: `${item.pct}%` }}
+                  />
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Add / Edit Chore Form */}
       {showAddForm && (
-        <section className="bg-white border border-slate-200 rounded-xl p-6">
-          <h3 className="font-display text-base font-semibold text-slate-900 mb-4">
-            New Weekly Chore
-          </h3>
-          <form onSubmit={handleAddSubmit} className="space-y-4" noValidate>
+        <section className="hearth-card p-6 animate-hearth-view">
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <h3 className="font-display text-base font-semibold text-slate-900">
+              {editingChore ? `Edit Chore: ${editingChore.title}` : 'New Weekly Chore'}
+            </h3>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingChore(null);
+                setShowAddForm(false);
+              }}
+              aria-label="Close chore form"
+              className="p-1 text-slate-400 hover:text-slate-800 rounded-md cursor-pointer"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+          <form onSubmit={handleFormSubmit} className="space-y-4" noValidate>
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
               <div className="md:col-span-5">
                 <label htmlFor="chore-title" className="block text-xs font-medium text-slate-600 mb-1">
@@ -268,7 +401,7 @@ export function ChoresView({
                   disabled={submitting}
                   className="px-4 py-2 text-sm font-medium text-white bg-emerald-900 hover:bg-emerald-950 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  Save Chore
+                  {editingChore ? 'Save Changes' : 'Save Chore'}
                 </button>
               </div>
             </div>
@@ -282,12 +415,12 @@ export function ChoresView({
         </section>
       )}
 
-      {/* Member filter tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Member, Status & Room Filters */}
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div
           role="tablist"
           aria-label="Filter chores by family member"
-          className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto"
+          className="hearth-segmented no-scrollbar flex items-center gap-1 overflow-x-auto max-w-full"
         >
           <button
             type="button"
@@ -300,7 +433,7 @@ export function ChoresView({
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            All Chores ({chores.length})
+            All ({chores.length})
           </button>
           <button
             type="button"
@@ -333,14 +466,48 @@ export function ChoresView({
           ))}
         </div>
 
-        <p className="inline-flex items-center gap-1.5 text-xs text-slate-500">
-          <Bell className="w-3.5 h-3.5 text-emerald-800" aria-hidden="true" />
-          Reassigning or completing a chore alerts family members instantly.
-        </p>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div
+            role="tablist"
+            aria-label="Filter chores by status"
+            className="hearth-segmented inline-flex"
+          >
+            {(['all', 'pending', 'done'] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                role="tab"
+                aria-selected={statusFilter === st}
+                onClick={() => setStatusFilter(st)}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md capitalize transition-colors whitespace-nowrap cursor-pointer ${
+                  statusFilter === st
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {st}
+              </button>
+            ))}
+          </div>
+
+          <select
+            aria-label="Filter chores by area"
+            value={roomFilter}
+            onChange={(e) => setRoomFilter(e.target.value as 'All' | ChoreRoom)}
+            className="text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-emerald-800 cursor-pointer"
+          >
+            <option value="All">All areas</option>
+            {CHORE_ROOMS.map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {/* Chore list */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <section className="hearth-card overflow-hidden">
         {filteredChores.length === 0 ? (
           <div className="px-6 py-10 text-center text-sm text-slate-500">
             {chores.length === 0
@@ -352,7 +519,7 @@ export function ChoresView({
             {filteredChores.map((chore) => {
               const isDone = chore.status === 'done';
               const assignee = memberMap.get(chore.assignedMemberUid);
-              const canDelete = isAdmin || chore.createdByUid === currentUid;
+              const canEditOrDelete = isAdmin || chore.createdByUid === currentUid;
 
               return (
                 <li
@@ -398,8 +565,8 @@ export function ChoresView({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3 pl-8 sm:pl-0 shrink-0">
-                    <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 pl-8 sm:pl-0 shrink-0">
+                    <div className="flex items-center gap-2 mr-1">
                       <AvatarBadge
                         name={chore.assignedMemberName}
                         color={assignee?.avatarColor || 'slate'}
@@ -419,15 +586,25 @@ export function ChoresView({
                       </select>
                     </div>
 
-                    {canDelete && (
-                      <button
-                        type="button"
-                        onClick={() => onDeleteChore(chore.id)}
-                        aria-label={`Delete chore "${chore.title}"`}
-                        className="p-1.5 text-slate-400 hover:text-red-700 rounded-md transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" aria-hidden="true" />
-                      </button>
+                    {canEditOrDelete && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEditChoreForm(chore)}
+                          aria-label={`Edit chore "${chore.title}"`}
+                          className="p-1.5 text-slate-400 hover:text-emerald-900 rounded-md transition-colors cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteChore(chore.id)}
+                          aria-label={`Delete chore "${chore.title}"`}
+                          className="p-1.5 text-slate-400 hover:text-red-700 rounded-md transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      </>
                     )}
                   </div>
                 </li>
