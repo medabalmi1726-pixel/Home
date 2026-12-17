@@ -15,6 +15,7 @@ test('firestore.rules starts with rules_version 2 and default-deny catch-all', (
 
 test('all blueprint collections have explicit match blocks in firestore.rules', () => {
   const requiredMatches = [
+    'match /users/{userId}',
     'match /familyInvites/{inviteKey}',
     'match /households/{householdId}',
     'match /members/{memberUid}',
@@ -35,21 +36,20 @@ test('all blueprint collections have explicit match blocks in firestore.rules', 
   assert.equal(Object.keys(blueprint.firestore).length, requiredMatches.length);
 });
 
-test('Dirty Dozen #1-3: rules require verified email and private family allowlist', () => {
+test('Dirty Dozen #1-5: users PII isolation, email_verified mandate, and bounded household queries', () => {
   assert.ok(rulesContent.includes('request.auth.token.email_verified == true'));
   assert.ok(rulesContent.includes("userEmail() == 'medabalmi1726@gmail.com'"));
-  assert.ok(rulesContent.includes('exists(/databases/$(database)/documents/familyInvites/$(userEmailKey()))'));
+  assert.ok(rulesContent.includes('allow get: if isVerifiedUser() && request.auth.uid == userId;'));
+  assert.ok(rulesContent.includes('allow list: if false;'));
+  assert.ok(rulesContent.includes('request.query.limit <= 1'));
   assert.ok(!rulesContent.includes('allow read: if isSignedIn()'));
   assert.ok(!rulesContent.includes('allow list: if isSignedIn()'));
 });
 
-test('Dirty Dozen #4-5: PII email collection isolates list to admin and get to admin or self', () => {
-  assert.ok(rulesContent.includes('allow list: if isFamilyAdmin();'));
-  assert.ok(rulesContent.includes('inviteKey == userEmailKey() && existing().email == userEmail()'));
-});
-
-test('Dirty Dozen #6-12: strict key gates, ID hardening, server timestamps, and bounded arrays exist', () => {
+test('Dirty Dozen #6-12: safe join action, role escalation prevention, strict key gates, ID hardening, server timestamps', () => {
   assert.ok(rulesContent.includes("incoming().role == 'member'"));
+  assert.ok(rulesContent.includes("affectedKeys().hasOnly(['members', 'updatedAt'])"));
+  assert.ok(rulesContent.includes("inviteCode.matches('^[A-HJ-NP-Z2-9]{6}$')"));
   assert.ok(rulesContent.includes('data.keys().hasOnly('));
   assert.ok(rulesContent.includes('affectedKeys().hasOnly('));
   assert.ok(rulesContent.includes('incoming().createdAt == request.time'));
@@ -72,4 +72,3 @@ test('FamilyRecipe enforces bounded dietaryTags allowlist', () => {
   assert.ok(rulesContent.includes("arr.hasOnly(['vegetarian', 'gluten-free', 'dairy-free'])"));
   assert.ok(rulesContent.includes('arr.size() <= 3'));
 });
-

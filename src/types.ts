@@ -31,10 +31,23 @@ export type ExpenseCategory =
 
 export type NotificationType = 'chore_assigned' | 'chore_completed' | 'week_rotated';
 
+export interface UserAccountDoc {
+  uid: string;
+  email: string;
+  displayName: string;
+  householdId: string;
+  avatarColor?: AvatarColor;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
 export interface HouseholdDoc {
   id: string;
   name: string;
   ownerUid: string;
+  createdBy?: string;
+  inviteCode?: string;
+  members?: string[];
   currentWeekStart: string;
   rotationCount: number;
   starterSeeded: boolean;

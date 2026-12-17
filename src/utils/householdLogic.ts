@@ -25,6 +25,8 @@ import type {
 
 export const HOUSEHOLD_ID = 'family-home';
 export const BOOTSTRAPPED_OWNER_EMAIL = 'medabalmi1726@gmail.com';
+export const DEMO_INVITE_CODE = 'NEST26';
+export const NEST_INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export const GROCERY_CATEGORIES: GroceryCategory[] = [
   'Produce',
@@ -144,6 +146,9 @@ export const LIMITS = {
   MEAL_PLAN_NOTES_MAX: 160,
   LOCATION_NOTE_MAX: 80,
   LOCATION_MAX_ACCURACY_METERS: 50_000,
+  INVITE_CODE_LEN: 6,
+  PASSWORD_MIN: 6,
+  PASSWORD_MAX: 128,
 } as const;
 
 export const LIVE_LOCATION_MIN_INTERVAL_MS = 10_000;
@@ -151,6 +156,7 @@ export const LIVE_LOCATION_MIN_DISTANCE_METERS = 25;
 
 export const EMAIL_REGEX = /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/;
 export const VALID_ID_REGEX = /^[a-zA-Z0-9_\-]+$/;
+export const INVITE_CODE_REGEX = /^[A-HJ-NP-Z2-9]{6}$/;
 export const ISO_DATE_REGEX = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 export const MONTH_KEY_REGEX = /^[0-9]{4}-[0-9]{2}$/;
 
@@ -1270,7 +1276,51 @@ export function formatFirebaseAuthError(
   if (code === 'auth/operation-not-allowed') {
     return {
       code,
-      message: 'Google sign-in is not enabled in Firebase Authentication settings.',
+      message: 'This sign-in method is not enabled yet in Firebase Authentication settings.',
+      shouldFallbackToRedirect: false,
+    };
+  }
+
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
+    return {
+      code,
+      message: 'Incorrect email or password. Please check your credentials and try again.',
+      shouldFallbackToRedirect: false,
+    };
+  }
+
+  if (code === 'auth/email-already-in-use') {
+    return {
+      code,
+      message: 'An account with this email already exists. Switch to Sign In instead.',
+      shouldFallbackToRedirect: false,
+    };
+  }
+
+  if (code === 'auth/weak-password') {
+    return {
+      code,
+      message: 'Password must be at least 6 characters long.',
+      shouldFallbackToRedirect: false,
+    };
+  }
+
+  if (code === 'auth/invalid-email') {
+    return {
+      code,
+      message: 'Enter a valid email address.',
+      shouldFallbackToRedirect: false,
+    };
+  }
+
+  if (code === 'auth/too-many-requests') {
+    return {
+      code,
+      message: 'Too many attempts. Wait a moment before trying again.',
       shouldFallbackToRedirect: false,
     };
   }
@@ -1283,4 +1333,94 @@ export function formatFirebaseAuthError(
     shouldFallbackToRedirect: false,
   };
 }
+
+// =============================================================================
+// NestLoop Invite Codes & Email Onboarding Helpers
+// =============================================================================
+
+export function normalizeInviteCode(raw: string): string {
+  return raw
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, LIMITS.INVITE_CODE_LEN);
+}
+
+export function isValidInviteCode(code: string): boolean {
+  return INVITE_CODE_REGEX.test(code.trim().toUpperCase());
+}
+
+export function generateNestInviteCode(): string {
+  const chars: string[] = [];
+  const alphabetLen = NEST_INVITE_ALPHABET.length;
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(LIMITS.INVITE_CODE_LEN);
+    globalThis.crypto.getRandomValues(bytes);
+    for (let i = 0; i < LIMITS.INVITE_CODE_LEN; i += 1) {
+      chars.push(NEST_INVITE_ALPHABET[bytes[i] % alphabetLen]);
+    }
+    return chars.join('');
+  }
+  for (let i = 0; i < LIMITS.INVITE_CODE_LEN; i += 1) {
+    chars.push(NEST_INVITE_ALPHABET[Math.floor(Math.random() * alphabetLen)]);
+  }
+  return chars.join('');
+}
+
+export function validateHouseholdNameInput(
+  rawName: string
+): { ok: true; data: { name: string } } | { ok: false; error: string } {
+  const name = rawName.trim();
+  if (!name) {
+    return { ok: false, error: 'Enter a name for your family Nest (e.g. The Sharma Home).' };
+  }
+  if (name.length > LIMITS.HOUSEHOLD_NAME_MAX) {
+    return {
+      ok: false,
+      error: `Household name must be ${LIMITS.HOUSEHOLD_NAME_MAX} characters or less.`,
+    };
+  }
+  return { ok: true, data: { name } };
+}
+
+export function validateEmailAuthInput(input: {
+  email: string;
+  password: string;
+  displayName?: string;
+  mode: 'signin' | 'signup';
+}):
+  | { ok: true; data: { email: string; password: string; displayName: string } }
+  | { ok: false; error: string } {
+  const email = normalizeEmail(input.email);
+  const password = input.password;
+  const displayName = (input.displayName ?? '').trim().slice(0, LIMITS.LABEL_MAX);
+
+  if (!isValidEmail(email)) {
+    return { ok: false, error: 'Enter a valid email address.' };
+  }
+  if (input.mode === 'signup' && !displayName) {
+    return { ok: false, error: 'Enter your name so family members recognize you.' };
+  }
+  if (!password || password.length < LIMITS.PASSWORD_MIN) {
+    return {
+      ok: false,
+      error: `Password must be at least ${LIMITS.PASSWORD_MIN} characters.`,
+    };
+  }
+  if (password.length > LIMITS.PASSWORD_MAX) {
+    return {
+      ok: false,
+      error: `Password must be ${LIMITS.PASSWORD_MAX} characters or less.`,
+    };
+  }
+
+  return {
+    ok: true,
+    data: {
+      email,
+      password,
+      displayName: displayName || email.split('@')[0] || 'Family Member',
+    },
+  };
+}
+
 

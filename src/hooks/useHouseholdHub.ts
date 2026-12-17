@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  createUserWithEmailAndPassword,
   getRedirectResult,
   onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   signOut,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 import {
@@ -12,6 +17,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -29,6 +35,7 @@ import {
   db,
   googleProvider,
   handleFirestoreError,
+  isFirebaseConfigured,
   OperationType,
   registerFcmForBrowser,
   showInstantBrowserNotification,
@@ -67,23 +74,35 @@ import {
   BOOTSTRAPPED_OWNER_EMAIL,
   computeMissingIngredientsForGroceries,
   computeRotatedChores,
+  DEMO_INVITE_CODE,
   emailToInviteKey,
   formatFirebaseAuthError,
+  generateNestInviteCode,
   generateSafeId,
   getMonthKey,
   getWeekStartIso,
   HOUSEHOLD_ID,
   isNotificationRelevantToUser,
+  isValidInviteCode,
   LIMITS,
   normalizeDietaryTags,
   normalizeEmail,
+  normalizeInviteCode,
   pickAvatarColor,
   shouldPublishLiveLocationUpdate,
   toIsoDate,
+  validateHouseholdNameInput,
   validateLiveLocationInput,
 } from '../utils/householdLogic';
 
-export type AuthAccessState = 'loading' | 'signed_out' | 'checking_access' | 'denied' | 'authorized';
+export type AuthAccessState =
+  | 'loading'
+  | 'signed_out'
+  | 'checking_access'
+  | 'needs_email_verification'
+  | 'needs_onboarding'
+  | 'denied'
+  | 'authorized';
 
 export interface ActiveUserInfo {
   uid: string;
@@ -104,62 +123,65 @@ function tsToMs(value: unknown): number {
   return Date.now();
 }
 
-function isPreviewModeEnabled(): boolean {
+function isAutostartPreviewEnabled(): boolean {
   if (typeof window === 'undefined') return false;
   const params = new URLSearchParams(window.location.search);
   return params.get('autostart') === '1';
 }
 
 export function useHouseholdHub() {
-  const previewMode = useMemo(() => isPreviewModeEnabled(), []);
-  const previewSeed = useMemo(() => (previewMode ? buildPreviewSeedData() : null), [previewMode]);
+  const initialAutostart = useMemo(() => isAutostartPreviewEnabled(), []);
+  const initialSeed = useMemo(() => (initialAutostart ? buildPreviewSeedData() : null), [initialAutostart]);
 
+  const [isPreviewSession, setIsPreviewSession] = useState<boolean>(initialAutostart);
   const [accessState, setAccessState] = useState<AuthAccessState>(
-    previewMode ? 'authorized' : 'loading'
+    initialAutostart ? 'authorized' : isFirebaseConfigured ? 'loading' : 'signed_out'
   );
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [activeUser, setActiveUser] = useState<ActiveUserInfo | null>(
-    previewSeed
+    initialSeed
       ? {
-          uid: previewSeed.currentUser.uid,
-          email: previewSeed.currentUser.email,
-          displayName: previewSeed.currentUser.displayName,
+          uid: initialSeed.currentUser.uid,
+          email: initialSeed.currentUser.email,
+          displayName: initialSeed.currentUser.displayName,
           isAdmin: true,
         }
       : null
   );
+  const [activeHouseholdId, setActiveHouseholdId] = useState<string>(
+    initialSeed ? initialSeed.household.id : HOUSEHOLD_ID
+  );
+  const [pendingCreatedNestId, setPendingCreatedNestId] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
 
   const [household, setHousehold] = useState<HouseholdDoc | null>(
-    previewSeed ? previewSeed.household : null
+    initialSeed ? initialSeed.household : null
   );
-  const [members, setMembers] = useState<FamilyMember[]>(previewSeed ? previewSeed.members : []);
-  const [invites, setInvites] = useState<FamilyInvite[]>(previewSeed ? previewSeed.invites : []);
+  const [members, setMembers] = useState<FamilyMember[]>(initialSeed ? initialSeed.members : []);
+  const [invites, setInvites] = useState<FamilyInvite[]>(initialSeed ? initialSeed.invites : []);
   const [groceries, setGroceries] = useState<GroceryItem[]>(
-    previewSeed ? previewSeed.groceries : []
+    initialSeed ? initialSeed.groceries : []
   );
-  const [chores, setChores] = useState<ChoreItem[]>(previewSeed ? previewSeed.chores : []);
+  const [chores, setChores] = useState<ChoreItem[]>(initialSeed ? initialSeed.chores : []);
   const [announcements, setAnnouncements] = useState<HouseAnnouncement[]>(
-    previewSeed ? previewSeed.announcements : []
+    initialSeed ? initialSeed.announcements : []
   );
   const [expenses, setExpenses] = useState<HouseExpense[]>(
-    previewSeed ? previewSeed.expenses : []
+    initialSeed ? initialSeed.expenses : []
   );
   const [notifications, setNotifications] = useState<ChoreNotification[]>(
-    previewSeed ? previewSeed.notifications : []
+    initialSeed ? initialSeed.notifications : []
   );
   const [messages, setMessages] = useState<ChatMessage[]>(
-    previewSeed ? previewSeed.messages : []
+    initialSeed ? initialSeed.messages : []
   );
-  const [recipes, setRecipes] = useState<FamilyRecipe[]>(
-    previewSeed ? previewSeed.recipes : []
-  );
+  const [recipes, setRecipes] = useState<FamilyRecipe[]>(initialSeed ? initialSeed.recipes : []);
   const [mealPlans, setMealPlans] = useState<MealPlanEntry[]>(
-    previewSeed ? previewSeed.mealPlans : []
+    initialSeed ? initialSeed.mealPlans : []
   );
   const [liveLocations, setLiveLocations] = useState<LiveLocation[]>(
-    previewSeed ? previewSeed.liveLocations : []
+    initialSeed ? initialSeed.liveLocations : []
   );
   const [locationBusy, setLocationBusy] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
@@ -180,13 +202,13 @@ export function useHouseholdHub() {
     serviceWorkerReady: false,
   });
   const [liveToast, setLiveToast] = useState<LiveToast | null>(null);
-  const [dataLoaded, setDataLoaded] = useState<boolean>(previewMode);
+  const [dataLoaded, setDataLoaded] = useState<boolean>(initialAutostart);
   const [fatalSyncError, setFatalSyncError] = useState<Error | null>(null);
 
   const seenNotifIdsRef = useRef<Set<string>>(
-    new Set(previewSeed ? previewSeed.notifications.map((n) => n.id) : [])
+    new Set(initialSeed ? initialSeed.notifications.map((n) => n.id) : [])
   );
-  const notifsHydratedRef = useRef<boolean>(previewMode);
+  const notifsHydratedRef = useRef<boolean>(initialAutostart);
   const toastTimerRef = useRef<number | null>(null);
   const geoWatchIdRef = useRef<number | null>(null);
   const lastPublishedLocRef = useRef<{
@@ -196,6 +218,10 @@ export function useHouseholdHub() {
     isSharing: boolean;
   } | null>(null);
   const activeStatusNoteRef = useRef<string>('');
+  const pendingSignupNameRef = useRef<string>('');
+
+  const previewMode = isPreviewSession || !isFirebaseConfigured;
+  const targetHouseholdId = activeHouseholdId || HOUSEHOLD_ID;
 
   const pushToast = useCallback((title: string, message: string) => {
     const id = generateSafeId('toast');
@@ -212,7 +238,6 @@ export function useHouseholdHub() {
     setLiveToast(null);
   }, []);
 
-  // Track browser connectivity for low-network offline resilience notice
   useEffect(() => {
     const handleOnline = () => setIsOffline(false);
     const handleOffline = () => setIsOffline(true);
@@ -224,7 +249,6 @@ export function useHouseholdHub() {
     };
   }, []);
 
-  // Foreground FCM push listener
   useEffect(() => {
     if (previewMode || accessState !== 'authorized') return;
     let active = true;
@@ -233,7 +257,7 @@ export function useHouseholdHub() {
     void subscribeFcmForeground((title, body) => {
       if (!active) return;
       pushToast(title, body);
-      void showInstantBrowserNotification(title, body, 'hearth-fcm-foreground');
+      void showInstantBrowserNotification(title, body, 'nestloop-fcm-foreground');
     }).then((fn) => {
       if (active) unsub = fn;
       else fn();
@@ -245,87 +269,117 @@ export function useHouseholdHub() {
     };
   }, [previewMode, accessState, pushToast]);
 
-  // Firebase Auth & Private Family Access Verification
-  useEffect(() => {
-    if (previewMode) return;
+  // Resolve authenticated Firebase user's `users/{uid}` document & household onboarding status
+  const resolveAuthenticatedUser = useCallback(async (user: User) => {
+    if (!isFirebaseConfigured || !db) return;
 
-    void getRedirectResult(auth).catch((err: unknown) => {
-      console.error('Google redirect sign-in error:', err);
-      const parsed = formatFirebaseAuthError(err, window.location.hostname);
-      if (parsed.message) {
-        setAuthError(parsed.message);
-      }
-    });
+    const rawEmail = user.email ? normalizeEmail(user.email) : '';
+    if (!rawEmail) {
+      setActiveUser(null);
+      setAccessState('denied');
+      return;
+    }
 
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      setAuthError(null);
+    if (!user.emailVerified) {
+      setActiveUser(null);
+      setAccessState('needs_email_verification');
+      return;
+    }
 
-      if (!user) {
-        setActiveUser(null);
-        setAccessState('signed_out');
-        setDataLoaded(false);
-        setFatalSyncError(null);
-        return;
-      }
+    setAccessState('checking_access');
 
-      const rawEmail = user.email ? normalizeEmail(user.email) : '';
-      if (!rawEmail || !user.emailVerified) {
-        setActiveUser(null);
-        setAccessState('denied');
-        return;
-      }
+    const fallbackName = (
+      pendingSignupNameRef.current ||
+      user.displayName?.trim() ||
+      rawEmail.split('@')[0] ||
+      'Family Member'
+    ).slice(0, LIMITS.LABEL_MAX);
 
-      setAccessState('checking_access');
-
+    try {
+      const userDocRef = doc(db, 'users', user.uid);
+      let userSnap;
       try {
-        let authorized = false;
-        let isAdmin = false;
-        let labelName = user.displayName?.trim() || rawEmail.split('@')[0];
+        userSnap = await getDoc(userDocRef);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, `users/${user.uid}`);
+      }
 
-        if (rawEmail === BOOTSTRAPPED_OWNER_EMAIL) {
-          authorized = true;
+      const existingUserData = userSnap.exists() ? userSnap.data() : null;
+      let resolvedHouseholdId =
+        typeof existingUserData?.householdId === 'string'
+          ? existingUserData.householdId.trim()
+          : '';
+      let resolvedDisplayName =
+        typeof existingUserData?.displayName === 'string' && existingUserData.displayName.trim()
+          ? existingUserData.displayName.trim().slice(0, LIMITS.LABEL_MAX)
+          : fallbackName;
+      let isAdmin = false;
+
+      if (resolvedHouseholdId) {
+        // User already belongs to a Nest -> route directly to Dashboard
+        if (resolvedHouseholdId === HOUSEHOLD_ID && rawEmail === BOOTSTRAPPED_OWNER_EMAIL) {
           isAdmin = true;
         } else {
-          const inviteKey = emailToInviteKey(rawEmail);
-          const invitePath = `familyInvites/${inviteKey}`;
           try {
-            const inviteSnap = await getDoc(doc(db, 'familyInvites', inviteKey));
-            if (inviteSnap.exists()) {
-              const inviteData = inviteSnap.data();
-              if (inviteData.email === rawEmail) {
-                authorized = true;
-                isAdmin = inviteData.role === 'admin';
-                if (typeof inviteData.label === 'string' && inviteData.label.trim()) {
-                  labelName = inviteData.label.trim();
-                }
+            const hhSnap = await getDoc(doc(db, 'households', resolvedHouseholdId));
+            if (hhSnap.exists()) {
+              const hhData = hhSnap.data();
+              isAdmin = hhData.ownerUid === user.uid || hhData.createdBy === user.uid;
+            }
+          } catch {
+            // Non-admin check still falls back cleanly to member roster
+          }
+          if (!isAdmin) {
+            try {
+              const memberSnap = await getDoc(
+                doc(db, 'households', resolvedHouseholdId, 'members', user.uid)
+              );
+              if (memberSnap.exists() && memberSnap.data().role === 'admin') {
+                isAdmin = true;
               }
+            } catch {
+              isAdmin = false;
             }
-          } catch (err) {
-            // Permission denied means user is not on the family allowlist
-            const msg = err instanceof Error ? err.message : String(err);
-            if (!msg.includes('permission') && !msg.includes('PERMISSION_DENIED')) {
-              handleFirestoreError(err, OperationType.GET, invitePath);
-            }
-            authorized = false;
           }
         }
 
-        if (!authorized) {
-          setActiveUser(null);
-          setAccessState('denied');
-          return;
-        }
-
-        const safeDisplayName = labelName.slice(0, LIMITS.LABEL_MAX);
+        setActiveHouseholdId(resolvedHouseholdId);
         setActiveUser({
           uid: user.uid,
           email: rawEmail,
-          displayName: safeDisplayName,
+          displayName: resolvedDisplayName,
           isAdmin,
         });
+        setAccessState('authorized');
+        return;
+      }
 
-        // Bootstrap household root document if admin and not yet created
+      // Check legacy family allowlist migration ('family-home') so existing invited accounts keep seamless entry
+      let legacyAuthorized = false;
+      let legacyAdmin = false;
+      if (rawEmail === BOOTSTRAPPED_OWNER_EMAIL) {
+        legacyAuthorized = true;
+        legacyAdmin = true;
+      } else {
+        const inviteKey = emailToInviteKey(rawEmail);
+        try {
+          const inviteSnap = await getDoc(doc(db, 'familyInvites', inviteKey));
+          if (inviteSnap.exists() && inviteSnap.data().email === rawEmail) {
+            legacyAuthorized = true;
+            legacyAdmin = inviteSnap.data().role === 'admin';
+            if (typeof inviteSnap.data().label === 'string' && inviteSnap.data().label.trim()) {
+              resolvedDisplayName = inviteSnap.data().label.trim().slice(0, LIMITS.LABEL_MAX);
+            }
+          }
+        } catch {
+          legacyAuthorized = false;
+        }
+      }
+
+      if (legacyAuthorized) {
+        resolvedHouseholdId = HOUSEHOLD_ID;
+        isAdmin = legacyAdmin;
+
         const householdRef = doc(db, 'households', HOUSEHOLD_ID);
         let householdSnap;
         try {
@@ -339,6 +393,9 @@ export function useHouseholdHub() {
             await setDoc(householdRef, {
               name: 'Our Family Hub',
               ownerUid: user.uid,
+              createdBy: user.uid,
+              inviteCode: generateNestInviteCode(),
+              members: [user.uid],
               currentWeekStart: getWeekStartIso(),
               rotationCount: 0,
               starterSeeded: false,
@@ -350,7 +407,6 @@ export function useHouseholdHub() {
           }
         }
 
-        // Ensure current family member exists in roster subcollection
         const memberRef = doc(db, 'households', HOUSEHOLD_ID, 'members', user.uid);
         try {
           const memberSnap = await getDoc(memberRef);
@@ -358,7 +414,7 @@ export function useHouseholdHub() {
             await setDoc(memberRef, {
               householdId: HOUSEHOLD_ID,
               uid: user.uid,
-              displayName: safeDisplayName,
+              displayName: resolvedDisplayName,
               role: isAdmin ? 'admin' : 'member',
               avatarColor: pickAvatarColor(user.uid.charCodeAt(0)),
               orderIndex: isAdmin ? 0 : Math.floor(Date.now() % 400) + 1,
@@ -374,22 +430,106 @@ export function useHouseholdHub() {
           );
         }
 
+        // Persist users/{uid} so future sign-ins route directly without re-checking allowlists
+        try {
+          if (userSnap.exists()) {
+            await updateDoc(userDocRef, {
+              displayName: resolvedDisplayName,
+              householdId: resolvedHouseholdId,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await setDoc(userDocRef, {
+              uid: user.uid,
+              email: rawEmail,
+              displayName: resolvedDisplayName,
+              householdId: resolvedHouseholdId,
+              avatarColor: pickAvatarColor(user.uid.charCodeAt(0)),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+        }
+
+        setActiveHouseholdId(resolvedHouseholdId);
+        setActiveUser({
+          uid: user.uid,
+          email: rawEmail,
+          displayName: resolvedDisplayName,
+          isAdmin,
+        });
         setAccessState('authorized');
-      } catch (err) {
-        setAuthError(err instanceof Error ? err.message : 'Unable to verify family access.');
-        setAccessState('signed_out');
+        return;
+      }
+
+      // New user without a household -> ensure users/{uid} profile exists with empty householdId, then show Onboarding
+      if (!userSnap.exists()) {
+        try {
+          await setDoc(userDocRef, {
+            uid: user.uid,
+            email: rawEmail,
+            displayName: resolvedDisplayName,
+            householdId: '',
+            avatarColor: pickAvatarColor(user.uid.charCodeAt(0)),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `users/${user.uid}`);
+        }
+      }
+
+      setActiveUser({
+        uid: user.uid,
+        email: rawEmail,
+        displayName: resolvedDisplayName,
+        isAdmin: false,
+      });
+      setAccessState('needs_onboarding');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to verify account status.');
+      setAccessState('signed_out');
+    }
+  }, []);
+
+  // Firebase Auth listener
+  useEffect(() => {
+    if (isPreviewSession || !isFirebaseConfigured || !auth) return;
+
+    void getRedirectResult(auth).catch((err: unknown) => {
+      console.error('Google redirect sign-in error:', err);
+      const parsed = formatFirebaseAuthError(err, window.location.hostname);
+      if (parsed.message) {
+        setAuthError(parsed.message);
       }
     });
 
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      setAuthError(null);
+
+      if (!user) {
+        setActiveUser(null);
+        setAccessState('signed_out');
+        setDataLoaded(false);
+        setFatalSyncError(null);
+        return;
+      }
+
+      void resolveAuthenticatedUser(user);
+    });
+
     return () => unsubscribe();
-  }, [previewMode]);
+  }, [isPreviewSession, resolveAuthenticatedUser]);
 
   // Attach bounded real-time Firestore listeners once authorized
   const activeUid = activeUser?.uid ?? null;
   const activeIsAdmin = activeUser?.isAdmin ?? false;
 
   useEffect(() => {
-    if (previewMode || accessState !== 'authorized' || !activeUid) return;
+    if (previewMode || accessState !== 'authorized' || !activeUid || !db) return;
 
     notifsHydratedRef.current = false;
     seenNotifIdsRef.current = new Set();
@@ -397,10 +537,10 @@ export function useHouseholdHub() {
     const unsubscribers: (() => void)[] = [];
 
     // 1. Household doc
-    const householdPath = `households/${HOUSEHOLD_ID}`;
+    const householdPath = `households/${targetHouseholdId}`;
     unsubscribers.push(
       onSnapshot(
-        doc(db, 'households', HOUSEHOLD_ID),
+        doc(db, 'households', targetHouseholdId),
         (snap) => {
           if (snap.exists()) {
             const d = snap.data();
@@ -408,6 +548,9 @@ export function useHouseholdHub() {
               id: snap.id,
               name: d.name,
               ownerUid: d.ownerUid,
+              createdBy: d.createdBy || d.ownerUid,
+              inviteCode: typeof d.inviteCode === 'string' ? d.inviteCode : undefined,
+              members: Array.isArray(d.members) ? d.members : undefined,
               currentWeekStart: d.currentWeekStart,
               rotationCount: d.rotationCount,
               starterSeeded: Boolean(d.starterSeeded),
@@ -422,12 +565,12 @@ export function useHouseholdHub() {
     );
 
     // 2. Members roster
-    const membersPath = `households/${HOUSEHOLD_ID}/members`;
+    const membersPath = `households/${targetHouseholdId}/members`;
     unsubscribers.push(
       onSnapshot(
         query(
-          collection(db, 'households', HOUSEHOLD_ID, 'members'),
-          where('householdId', '==', HOUSEHOLD_ID),
+          collection(db, 'households', targetHouseholdId, 'members'),
+          where('householdId', '==', targetHouseholdId),
           limit(25)
         ),
         (snap) => {
@@ -454,12 +597,12 @@ export function useHouseholdHub() {
     );
 
     // 3. Groceries
-    const groceriesPath = `households/${HOUSEHOLD_ID}/groceries`;
+    const groceriesPath = `households/${targetHouseholdId}/groceries`;
     unsubscribers.push(
       onSnapshot(
         query(
-          collection(db, 'households', HOUSEHOLD_ID, 'groceries'),
-          where('householdId', '==', HOUSEHOLD_ID),
+          collection(db, 'households', targetHouseholdId, 'groceries'),
+          where('householdId', '==', targetHouseholdId),
           limit(150)
         ),
         (snap) => {
@@ -489,12 +632,12 @@ export function useHouseholdHub() {
     );
 
     // 4. Chores
-    const choresPath = `households/${HOUSEHOLD_ID}/chores`;
+    const choresPath = `households/${targetHouseholdId}/chores`;
     unsubscribers.push(
       onSnapshot(
         query(
-          collection(db, 'households', HOUSEHOLD_ID, 'chores'),
-          where('householdId', '==', HOUSEHOLD_ID),
+          collection(db, 'households', targetHouseholdId, 'chores'),
+          where('householdId', '==', targetHouseholdId),
           limit(100)
         ),
         (snap) => {
@@ -527,12 +670,12 @@ export function useHouseholdHub() {
     );
 
     // 5. Announcements
-    const announcementsPath = `households/${HOUSEHOLD_ID}/announcements`;
+    const announcementsPath = `households/${targetHouseholdId}/announcements`;
     unsubscribers.push(
       onSnapshot(
         query(
-          collection(db, 'households', HOUSEHOLD_ID, 'announcements'),
-          where('householdId', '==', HOUSEHOLD_ID),
+          collection(db, 'households', targetHouseholdId, 'announcements'),
+          where('householdId', '==', targetHouseholdId),
           limit(50)
         ),
         (snap) => {
@@ -561,12 +704,12 @@ export function useHouseholdHub() {
     );
 
     // 6. Monthly Expenses
-    const expensesPath = `households/${HOUSEHOLD_ID}/expenses`;
+    const expensesPath = `households/${targetHouseholdId}/expenses`;
     unsubscribers.push(
       onSnapshot(
         query(
-          collection(db, 'households', HOUSEHOLD_ID, 'expenses'),
-          where('householdId', '==', HOUSEHOLD_ID),
+          collection(db, 'households', targetHouseholdId, 'expenses'),
+          where('householdId', '==', targetHouseholdId),
           limit(200)
         ),
         (snap) => {
@@ -599,13 +742,13 @@ export function useHouseholdHub() {
       )
     );
 
-    // 7. Compact Real-Time Chore Notifications (low-bandwidth <300B docs)
-    const notificationsPath = `households/${HOUSEHOLD_ID}/notifications`;
+    // 7. Notifications
+    const notificationsPath = `households/${targetHouseholdId}/notifications`;
     unsubscribers.push(
       onSnapshot(
         query(
-          collection(db, 'households', HOUSEHOLD_ID, 'notifications'),
-          where('householdId', '==', HOUSEHOLD_ID),
+          collection(db, 'households', targetHouseholdId, 'notifications'),
+          where('householdId', '==', targetHouseholdId),
           limit(25)
         ),
         (snap) => {
@@ -658,8 +801,8 @@ export function useHouseholdHub() {
       )
     );
 
-    // 8. Admin-only Family Invites list (PII isolated)
-    if (activeIsAdmin) {
+    // 8. Admin-only Family Invites list for bootstrapped family-home allowlist
+    if (activeIsAdmin && targetHouseholdId === HOUSEHOLD_ID) {
       unsubscribers.push(
         onSnapshot(
           query(collection(db, 'familyInvites'), limit(25)),
@@ -683,15 +826,17 @@ export function useHouseholdHub() {
           (err) => setFatalSyncError((prev) => prev ?? buildFirestoreError(err, OperationType.LIST, 'familyInvites'))
         )
       );
+    } else {
+      setInvites([]);
     }
 
-    // 9. Family Chat Messages (bounded to 80 recent messages for low-network speed)
-    const messagesPath = `households/${HOUSEHOLD_ID}/messages`;
+    // 9. Family Chat Messages
+    const messagesPath = `households/${targetHouseholdId}/messages`;
     unsubscribers.push(
       onSnapshot(
         query(
-          collection(db, 'households', HOUSEHOLD_ID, 'messages'),
-          where('householdId', '==', HOUSEHOLD_ID),
+          collection(db, 'households', targetHouseholdId, 'messages'),
+          where('householdId', '==', targetHouseholdId),
           limit(80)
         ),
         (snap) => {
@@ -720,13 +865,13 @@ export function useHouseholdHub() {
       )
     );
 
-    // 10. Shared Family Recipes (bounded to 60)
-    const recipesPath = `households/${HOUSEHOLD_ID}/recipes`;
+    // 10. Shared Family Recipes
+    const recipesPath = `households/${targetHouseholdId}/recipes`;
     unsubscribers.push(
       onSnapshot(
         query(
-          collection(db, 'households', HOUSEHOLD_ID, 'recipes'),
-          where('householdId', '==', HOUSEHOLD_ID),
+          collection(db, 'households', targetHouseholdId, 'recipes'),
+          where('householdId', '==', targetHouseholdId),
           limit(60)
         ),
         (snap) => {
@@ -757,13 +902,13 @@ export function useHouseholdHub() {
       )
     );
 
-    // 11. Weekly Meal Plans (bounded to 60)
-    const mealPlansPath = `households/${HOUSEHOLD_ID}/mealPlans`;
+    // 11. Weekly Meal Plans
+    const mealPlansPath = `households/${targetHouseholdId}/mealPlans`;
     unsubscribers.push(
       onSnapshot(
         query(
-          collection(db, 'households', HOUSEHOLD_ID, 'mealPlans'),
-          where('householdId', '==', HOUSEHOLD_ID),
+          collection(db, 'households', targetHouseholdId, 'mealPlans'),
+          where('householdId', '==', targetHouseholdId),
           limit(60)
         ),
         (snap) => {
@@ -793,13 +938,13 @@ export function useHouseholdHub() {
       )
     );
 
-    // 12. Family Live Locations (bounded to 25)
-    const liveLocationsPath = `households/${HOUSEHOLD_ID}/liveLocations`;
+    // 12. Family Live Locations
+    const liveLocationsPath = `households/${targetHouseholdId}/liveLocations`;
     unsubscribers.push(
       onSnapshot(
         query(
-          collection(db, 'households', HOUSEHOLD_ID, 'liveLocations'),
-          where('householdId', '==', HOUSEHOLD_ID),
+          collection(db, 'households', targetHouseholdId, 'liveLocations'),
+          where('householdId', '==', targetHouseholdId),
           limit(25)
         ),
         (snap) => {
@@ -831,9 +976,9 @@ export function useHouseholdHub() {
     return () => {
       for (const unsub of unsubscribers) unsub();
     };
-  }, [previewMode, accessState, activeUid, activeIsAdmin, pushToast]);
+  }, [previewMode, accessState, activeUid, activeIsAdmin, targetHouseholdId, pushToast]);
 
-  // Ensure geolocation watcher is always cleared on unmount or sign-out
+  // Ensure geolocation watcher is cleared on unmount
   useEffect(() => {
     return () => {
       if (geoWatchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
@@ -844,11 +989,79 @@ export function useHouseholdHub() {
   }, []);
 
   // ===========================================================================
-  // Auth Actions
+  // Interactive Local Preview Entry & Onboarding Helpers
+  // ===========================================================================
+
+  const hydratePreviewSeedState = useCallback(() => {
+    const seed = buildPreviewSeedData();
+    seenNotifIdsRef.current = new Set(seed.notifications.map((n) => n.id));
+    notifsHydratedRef.current = true;
+    setHousehold(seed.household);
+    setMembers(seed.members);
+    setInvites(seed.invites);
+    setGroceries(seed.groceries);
+    setChores(seed.chores);
+    setAnnouncements(seed.announcements);
+    setExpenses(seed.expenses);
+    setNotifications(seed.notifications);
+    setMessages(seed.messages);
+    setRecipes(seed.recipes);
+    setMealPlans(seed.mealPlans);
+    setLiveLocations(seed.liveLocations);
+    return seed;
+  }, []);
+
+  const enterInteractivePreview = useCallback(
+    (options?: {
+      startOnboardingJoin?: boolean;
+      email?: string;
+      displayName?: string;
+    }) => {
+      const seed = hydratePreviewSeedState();
+      setIsPreviewSession(true);
+      setAuthError(null);
+      setFatalSyncError(null);
+      setPendingCreatedNestId(null);
+
+      const userEmail = options?.email ? normalizeEmail(options.email) : seed.currentUser.email;
+      const userName = options?.displayName?.trim() || seed.currentUser.displayName;
+
+      if (options?.startOnboardingJoin) {
+        setActiveUser({
+          uid: 'uid_preview_new',
+          email: userEmail,
+          displayName: userName,
+          isAdmin: false,
+        });
+        setActiveHouseholdId(seed.household.id);
+        setDataLoaded(true);
+        setAccessState('needs_onboarding');
+      } else {
+        setActiveUser({
+          uid: seed.currentUser.uid,
+          email: userEmail,
+          displayName: userName,
+          isAdmin: true,
+        });
+        setActiveHouseholdId(seed.household.id);
+        setDataLoaded(true);
+        setAccessState('authorized');
+      }
+    },
+    [hydratePreviewSeedState]
+  );
+
+  // ===========================================================================
+  // Auth Actions (Google, Email/Password, Password Reset, Verification)
   // ===========================================================================
 
   const signInWithGoogle = useCallback(async () => {
     setAuthError(null);
+    if (!isFirebaseConfigured || !auth) {
+      enterInteractivePreview({ startOnboardingJoin: true });
+      return;
+    }
+
     setAuthBusy(true);
     try {
       await signInWithPopup(auth, googleProvider);
@@ -878,15 +1091,434 @@ export function useHouseholdHub() {
     } finally {
       setAuthBusy(false);
     }
-  }, []);
+  }, [enterInteractivePreview]);
+
+  const signInWithEmail = useCallback(
+    async (input: { email: string; password: string }): Promise<boolean> => {
+      setAuthError(null);
+      if (!isFirebaseConfigured || !auth) {
+        enterInteractivePreview({
+          startOnboardingJoin: true,
+          email: input.email,
+          displayName: input.email.split('@')[0],
+        });
+        return true;
+      }
+
+      setAuthBusy(true);
+      try {
+        await signInWithEmailAndPassword(auth, input.email, input.password);
+        return true;
+      } catch (err: unknown) {
+        const parsed = formatFirebaseAuthError(
+          err,
+          typeof window !== 'undefined' ? window.location.hostname : ''
+        );
+        if (parsed.message) setAuthError(parsed.message);
+        return false;
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [enterInteractivePreview]
+  );
+
+  const signUpWithEmail = useCallback(
+    async (input: { email: string; password: string; displayName: string }): Promise<boolean> => {
+      setAuthError(null);
+      if (!isFirebaseConfigured || !auth) {
+        enterInteractivePreview({
+          startOnboardingJoin: true,
+          email: input.email,
+          displayName: input.displayName,
+        });
+        return true;
+      }
+
+      setAuthBusy(true);
+      pendingSignupNameRef.current = input.displayName;
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, input.email, input.password);
+        if (input.displayName.trim()) {
+          await updateProfile(cred.user, { displayName: input.displayName.trim() });
+        }
+        await sendEmailVerification(cred.user);
+        return true;
+      } catch (err: unknown) {
+        const parsed = formatFirebaseAuthError(
+          err,
+          typeof window !== 'undefined' ? window.location.hostname : ''
+        );
+        if (parsed.message) setAuthError(parsed.message);
+        return false;
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [enterInteractivePreview]
+  );
+
+  const sendPasswordReset = useCallback(
+    async (email: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!isFirebaseConfigured || !auth) {
+        return { ok: true };
+      }
+      try {
+        await sendPasswordResetEmail(auth, email);
+        return { ok: true };
+      } catch (err: unknown) {
+        const parsed = formatFirebaseAuthError(
+          err,
+          typeof window !== 'undefined' ? window.location.hostname : ''
+        );
+        return { ok: false, error: parsed.message || 'Unable to send password reset email.' };
+      }
+    },
+    []
+  );
+
+  const refreshEmailVerification = useCallback(async () => {
+    if (!auth?.currentUser) return;
+    setAuthBusy(true);
+    try {
+      await auth.currentUser.reload();
+      if (auth.currentUser.emailVerified) {
+        await resolveAuthenticatedUser(auth.currentUser);
+      } else {
+        setAuthError('Your email is still pending verification. Click the link in your inbox first.');
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [resolveAuthenticatedUser]);
+
+  const resendVerificationEmail = useCallback(async () => {
+    if (!auth?.currentUser) return;
+    try {
+      await sendEmailVerification(auth.currentUser);
+      pushToast('Verification Sent', `Sent a fresh link to ${auth.currentUser.email}.`);
+    } catch (err) {
+      const parsed = formatFirebaseAuthError(err);
+      if (parsed.message) setAuthError(parsed.message);
+    }
+  }, [pushToast]);
 
   const signOutUser = useCallback(async () => {
+    if (geoWatchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.clearWatch(geoWatchIdRef.current);
+      geoWatchIdRef.current = null;
+    }
+    setIsPreviewSession(false);
+    setPendingCreatedNestId(null);
+    setAuthError(null);
+    if (!isFirebaseConfigured || !auth) {
+      setActiveUser(null);
+      setAccessState('signed_out');
+      return;
+    }
     if (previewMode) {
+      setActiveUser(null);
       setAccessState('signed_out');
       return;
     }
     await signOut(auth);
   }, [previewMode]);
+
+  // ===========================================================================
+  // Nest Onboarding Actions (Create New Family Nest / Join by 6-Digit Code)
+  // ===========================================================================
+
+  const createFamilyNest = useCallback(
+    async (input: {
+      name: string;
+      avatarColor: AvatarColor;
+    }): Promise<{ ok: boolean; inviteCode?: string; householdName?: string; error?: string }> => {
+      if (!activeUser) {
+        return { ok: false, error: 'Sign in first to create a family Nest.' };
+      }
+
+      const parsed = validateHouseholdNameInput(input.name);
+      if (!parsed.ok) {
+        return { ok: false, error: parsed.error };
+      }
+
+      const cleanName = parsed.data.name;
+      const newHouseholdId = generateSafeId('nest');
+
+      if (previewMode || !db) {
+        const previewCode = generateNestInviteCode();
+        const now = Date.now();
+        const weekStart = getWeekStartIso();
+        const creatorMember: FamilyMember = {
+          id: activeUser.uid,
+          householdId: newHouseholdId,
+          uid: activeUser.uid,
+          displayName: activeUser.displayName,
+          role: 'admin',
+          avatarColor: input.avatarColor,
+          orderIndex: 0,
+          createdAtMs: now,
+          updatedAtMs: now,
+        };
+
+        setHousehold({
+          id: newHouseholdId,
+          name: cleanName,
+          ownerUid: activeUser.uid,
+          createdBy: activeUser.uid,
+          inviteCode: previewCode,
+          members: [activeUser.uid],
+          currentWeekStart: weekStart,
+          rotationCount: 0,
+          starterSeeded: false,
+          createdAtMs: now,
+          updatedAtMs: now,
+        });
+        setMembers([creatorMember]);
+        setInvites([]);
+        setGroceries([]);
+        setChores([]);
+        setAnnouncements([]);
+        setExpenses([]);
+        setNotifications([]);
+        setMessages([]);
+        setRecipes([]);
+        setMealPlans([]);
+        setLiveLocations([]);
+        setActiveUser((prev) => (prev ? { ...prev, isAdmin: true } : prev));
+        setPendingCreatedNestId(newHouseholdId);
+        return { ok: true, inviteCode: previewCode, householdName: cleanName };
+      }
+
+      // Generate unique 6-digit alphanumeric code and verify uniqueness against Firestore
+      let uniqueCode = generateNestInviteCode();
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const collisionSnap = await getDocs(
+          query(collection(db, 'households'), where('inviteCode', '==', uniqueCode), limit(1))
+        );
+        if (collisionSnap.empty) break;
+        uniqueCode = generateNestInviteCode();
+      }
+
+      const weekStart = getWeekStartIso();
+      const userDocRef = doc(db, 'users', activeUser.uid);
+      const userSnap = await getDoc(userDocRef);
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'households', newHouseholdId), {
+        name: cleanName,
+        ownerUid: activeUser.uid,
+        createdBy: activeUser.uid,
+        inviteCode: uniqueCode,
+        members: [activeUser.uid],
+        currentWeekStart: weekStart,
+        rotationCount: 0,
+        starterSeeded: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'households', newHouseholdId, 'members', activeUser.uid), {
+        householdId: newHouseholdId,
+        uid: activeUser.uid,
+        displayName: activeUser.displayName,
+        role: 'admin',
+        avatarColor: input.avatarColor,
+        orderIndex: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      if (userSnap.exists()) {
+        batch.update(userDocRef, {
+          displayName: activeUser.displayName,
+          householdId: newHouseholdId,
+          avatarColor: input.avatarColor,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(userDocRef, {
+          uid: activeUser.uid,
+          email: activeUser.email,
+          displayName: activeUser.displayName,
+          householdId: newHouseholdId,
+          avatarColor: input.avatarColor,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      try {
+        await batch.commit();
+        setActiveUser((prev) => (prev ? { ...prev, isAdmin: true } : prev));
+        setPendingCreatedNestId(newHouseholdId);
+        return { ok: true, inviteCode: uniqueCode, householdName: cleanName };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Could not save your new Nest to Firestore. Please try again.',
+        };
+      }
+    },
+    [activeUser, previewMode]
+  );
+
+  const enterCreatedNest = useCallback(() => {
+    if (!pendingCreatedNestId) return;
+    setActiveHouseholdId(pendingCreatedNestId);
+    setPendingCreatedNestId(null);
+    setDataLoaded(previewMode);
+    setAccessState('authorized');
+  }, [pendingCreatedNestId, previewMode]);
+
+  const joinFamilyNest = useCallback(
+    async (input: {
+      code: string;
+      avatarColor: AvatarColor;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      if (!activeUser) {
+        return { ok: false, error: 'Sign in first to join a family Nest.' };
+      }
+
+      const normalizedCode = normalizeInviteCode(input.code);
+      if (!isValidInviteCode(normalizedCode)) {
+        return {
+          ok: false,
+          error: 'Enter a valid 6-character code (letters A–Z excluding I/O and digits 2–9).',
+        };
+      }
+
+      if (previewMode || !db) {
+        const seed = buildPreviewSeedData();
+        const currentSeedMatches =
+          household?.inviteCode === normalizedCode || normalizedCode === DEMO_INVITE_CODE;
+
+        if (!currentSeedMatches) {
+          return {
+            ok: false,
+            error: `No Nest matched "${normalizedCode}". In Preview Mode, enter demo code ${DEMO_INVITE_CODE}.`,
+          };
+        }
+
+        const joinedHousehold =
+          household?.inviteCode === normalizedCode ? household : seed.household;
+        const now = Date.now();
+
+        if (joinedHousehold.id === seed.household.id) {
+          hydratePreviewSeedState();
+        }
+
+        setMembers((prev) => {
+          const base = joinedHousehold.id === seed.household.id ? seed.members : prev;
+          const withoutSelf = base.filter((m) => m.uid !== activeUser.uid);
+          return [
+            ...withoutSelf,
+            {
+              id: activeUser.uid,
+              householdId: joinedHousehold.id,
+              uid: activeUser.uid,
+              displayName: activeUser.displayName,
+              role: 'member',
+              avatarColor: input.avatarColor,
+              orderIndex: withoutSelf.length,
+              createdAtMs: now,
+              updatedAtMs: now,
+            },
+          ];
+        });
+        setHousehold((prev) => {
+          const base = joinedHousehold.id === seed.household.id ? seed.household : prev;
+          if (!base) return seed.household;
+          const existingList = base.members || [];
+          return existingList.includes(activeUser.uid)
+            ? base
+            : { ...base, members: [...existingList, activeUser.uid], updatedAtMs: now };
+        });
+        setActiveHouseholdId(joinedHousehold.id);
+        setActiveUser((prev) => (prev ? { ...prev, isAdmin: false } : prev));
+        setDataLoaded(true);
+        setAccessState('authorized');
+        pushToast('Joined Nest', `Welcome to ${joinedHousehold.name}!`);
+        return { ok: true };
+      }
+
+      try {
+        const lookupSnap = await getDocs(
+          query(collection(db, 'households'), where('inviteCode', '==', normalizedCode), limit(1))
+        );
+        if (lookupSnap.empty) {
+          return {
+            ok: false,
+            error: `No family Nest found for code "${normalizedCode}". Double-check the code and try again.`,
+          };
+        }
+
+        const targetDoc = lookupSnap.docs[0];
+        const targetId = targetDoc.id;
+        const data = targetDoc.data();
+        const existingMembers: string[] = Array.isArray(data.members) ? data.members : [];
+        const isAlreadyAdmin = data.ownerUid === activeUser.uid || data.createdBy === activeUser.uid;
+
+        const userDocRef = doc(db, 'users', activeUser.uid);
+        const userSnap = await getDoc(userDocRef);
+        const batch = writeBatch(db);
+
+        if (!existingMembers.includes(activeUser.uid)) {
+          batch.update(doc(db, 'households', targetId), {
+            members: [...existingMembers, activeUser.uid].slice(0, LIMITS.MAX_ARRAY_UIDS),
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(db, 'households', targetId, 'members', activeUser.uid), {
+            householdId: targetId,
+            uid: activeUser.uid,
+            displayName: activeUser.displayName,
+            role: 'member',
+            avatarColor: input.avatarColor,
+            orderIndex: existingMembers.length,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        if (userSnap.exists()) {
+          batch.update(userDocRef, {
+            displayName: activeUser.displayName,
+            householdId: targetId,
+            avatarColor: input.avatarColor,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(userDocRef, {
+            uid: activeUser.uid,
+            email: activeUser.email,
+            displayName: activeUser.displayName,
+            householdId: targetId,
+            avatarColor: input.avatarColor,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        await batch.commit();
+        setActiveHouseholdId(targetId);
+        setActiveUser((prev) => (prev ? { ...prev, isAdmin: isAlreadyAdmin } : prev));
+        setDataLoaded(false);
+        setAccessState('authorized');
+        pushToast('Joined Nest', `Welcome to ${String(data.name || 'your family Nest')}!`);
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Could not join household right now. Please try again.',
+        };
+      }
+    },
+    [activeUser, household, hydratePreviewSeedState, previewMode, pushToast]
+  );
 
   // ===========================================================================
   // Helper: Emit Compact Chore Notification
@@ -906,10 +1538,10 @@ export function useHouseholdHub() {
       const safeMessage = payload.message.slice(0, LIMITS.NOTIFICATION_MESSAGE_MAX);
       const safeTitle = payload.choreTitle.slice(0, LIMITS.CHORE_TITLE_MAX);
 
-      if (previewMode) {
+      if (previewMode || !db) {
         const next: ChoreNotification = {
           id: notifId,
-          householdId: HOUSEHOLD_ID,
+          householdId: targetHouseholdId,
           type: payload.type,
           choreId: payload.choreId,
           choreTitle: safeTitle,
@@ -926,10 +1558,10 @@ export function useHouseholdHub() {
         return;
       }
 
-      const path = `households/${HOUSEHOLD_ID}/notifications/${notifId}`;
+      const path = `households/${targetHouseholdId}/notifications/${notifId}`;
       try {
-        await setDoc(doc(db, 'households', HOUSEHOLD_ID, 'notifications', notifId), {
-          householdId: HOUSEHOLD_ID,
+        await setDoc(doc(db, 'households', targetHouseholdId, 'notifications', notifId), {
+          householdId: targetHouseholdId,
           type: payload.type,
           choreId: payload.choreId,
           choreTitle: safeTitle,
@@ -945,7 +1577,7 @@ export function useHouseholdHub() {
         handleFirestoreError(err, OperationType.CREATE, path);
       }
     },
-    [activeUser, previewMode]
+    [activeUser, previewMode, targetHouseholdId]
   );
 
   // ===========================================================================
@@ -954,7 +1586,7 @@ export function useHouseholdHub() {
 
   const enableChoreNotifications = useCallback(async () => {
     if (!activeUser) return;
-    if (previewMode) {
+    if (previewMode || !db) {
       setFcmStatus({
         permission: 'granted',
         fcmTokenRegistered: true,
@@ -973,12 +1605,20 @@ export function useHouseholdHub() {
 
     if (result.fcmToken) {
       const tokenDocId = generateSafeId('fcm');
-      const tokenPath = `households/${HOUSEHOLD_ID}/members/${activeUser.uid}/fcmTokens/${tokenDocId}`;
+      const tokenPath = `households/${targetHouseholdId}/members/${activeUser.uid}/fcmTokens/${tokenDocId}`;
       try {
         await setDoc(
-          doc(db, 'households', HOUSEHOLD_ID, 'members', activeUser.uid, 'fcmTokens', tokenDocId),
+          doc(
+            db,
+            'households',
+            targetHouseholdId,
+            'members',
+            activeUser.uid,
+            'fcmTokens',
+            tokenDocId
+          ),
           {
-            householdId: HOUSEHOLD_ID,
+            householdId: targetHouseholdId,
             uid: activeUser.uid,
             token: result.fcmToken.slice(0, 512),
             platform: 'web-browser',
@@ -994,23 +1634,23 @@ export function useHouseholdHub() {
     if (result.permission === 'granted') {
       pushToast('Chore Alerts Enabled', 'You will be alerted instantly when chores change.');
     }
-  }, [activeUser, previewMode, pushToast]);
+  }, [activeUser, previewMode, targetHouseholdId, pushToast]);
 
   const markNotificationRead = useCallback(
     async (notif: ChoreNotification) => {
       if (!activeUser || notif.readBy.includes(activeUser.uid)) return;
       const nextReadBy = [...notif.readBy, activeUser.uid].slice(0, LIMITS.MAX_ARRAY_UIDS);
 
-      if (previewMode) {
+      if (previewMode || !db) {
         setNotifications((prev) =>
           prev.map((n) => (n.id === notif.id ? { ...n, readBy: nextReadBy } : n))
         );
         return;
       }
 
-      const path = `households/${HOUSEHOLD_ID}/notifications/${notif.id}`;
+      const path = `households/${targetHouseholdId}/notifications/${notif.id}`;
       try {
-        await updateDoc(doc(db, 'households', HOUSEHOLD_ID, 'notifications', notif.id), {
+        await updateDoc(doc(db, 'households', targetHouseholdId, 'notifications', notif.id), {
           readBy: nextReadBy,
           updatedAt: serverTimestamp(),
         });
@@ -1018,7 +1658,7 @@ export function useHouseholdHub() {
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
     },
-    [activeUser, previewMode]
+    [activeUser, previewMode, targetHouseholdId]
   );
 
   const markAllNotificationsRead = useCallback(async () => {
@@ -1028,7 +1668,7 @@ export function useHouseholdHub() {
     );
     if (unread.length === 0) return;
 
-    if (previewMode) {
+    if (previewMode || !db) {
       setNotifications((prev) =>
         prev.map((n) =>
           isNotificationRelevantToUser(n, activeUser.uid) && !n.readBy.includes(activeUser.uid)
@@ -1041,7 +1681,7 @@ export function useHouseholdHub() {
 
     const batch = writeBatch(db);
     for (const n of unread) {
-      batch.update(doc(db, 'households', HOUSEHOLD_ID, 'notifications', n.id), {
+      batch.update(doc(db, 'households', targetHouseholdId, 'notifications', n.id), {
         readBy: [...n.readBy, activeUser.uid].slice(0, LIMITS.MAX_ARRAY_UIDS),
         updatedAt: serverTimestamp(),
       });
@@ -1049,9 +1689,13 @@ export function useHouseholdHub() {
     try {
       await batch.commit();
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `households/${HOUSEHOLD_ID}/notifications`);
+      handleFirestoreError(
+        err,
+        OperationType.UPDATE,
+        `households/${targetHouseholdId}/notifications`
+      );
     }
-  }, [activeUser, notifications, previewMode]);
+  }, [activeUser, notifications, previewMode, targetHouseholdId]);
 
   // ===========================================================================
   // Grocery Mutations
@@ -1063,11 +1707,11 @@ export function useHouseholdHub() {
       const itemId = generateSafeId('groc');
       const now = Date.now();
 
-      if (previewMode) {
+      if (previewMode || !db) {
         setGroceries((prev) => [
           {
             id: itemId,
-            householdId: HOUSEHOLD_ID,
+            householdId: targetHouseholdId,
             name: input.name,
             quantity: input.quantity,
             category: input.category,
@@ -1084,10 +1728,10 @@ export function useHouseholdHub() {
         return;
       }
 
-      const path = `households/${HOUSEHOLD_ID}/groceries/${itemId}`;
+      const path = `households/${targetHouseholdId}/groceries/${itemId}`;
       try {
-        await setDoc(doc(db, 'households', HOUSEHOLD_ID, 'groceries', itemId), {
-          householdId: HOUSEHOLD_ID,
+        await setDoc(doc(db, 'households', targetHouseholdId, 'groceries', itemId), {
+          householdId: targetHouseholdId,
           name: input.name,
           quantity: input.quantity,
           category: input.category,
@@ -1103,7 +1747,7 @@ export function useHouseholdHub() {
         handleFirestoreError(err, OperationType.CREATE, path);
       }
     },
-    [activeUser, previewMode]
+    [activeUser, previewMode, targetHouseholdId]
   );
 
   const toggleGrocery = useCallback(
@@ -1112,7 +1756,7 @@ export function useHouseholdHub() {
       const nextChecked = !item.checked;
       const checkedByName = nextChecked ? activeUser.displayName : '';
 
-      if (previewMode) {
+      if (previewMode || !db) {
         setGroceries((prev) =>
           prev.map((g) =>
             g.id === item.id
@@ -1123,9 +1767,9 @@ export function useHouseholdHub() {
         return;
       }
 
-      const path = `households/${HOUSEHOLD_ID}/groceries/${item.id}`;
+      const path = `households/${targetHouseholdId}/groceries/${item.id}`;
       try {
-        await updateDoc(doc(db, 'households', HOUSEHOLD_ID, 'groceries', item.id), {
+        await updateDoc(doc(db, 'households', targetHouseholdId, 'groceries', item.id), {
           checked: nextChecked,
           checkedByName,
           updatedAt: serverTimestamp(),
@@ -1134,44 +1778,44 @@ export function useHouseholdHub() {
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
     },
-    [activeUser, previewMode]
+    [activeUser, previewMode, targetHouseholdId]
   );
 
   const deleteGrocery = useCallback(
     async (itemId: string) => {
-      if (previewMode) {
+      if (previewMode || !db) {
         setGroceries((prev) => prev.filter((g) => g.id !== itemId));
         return;
       }
-      const path = `households/${HOUSEHOLD_ID}/groceries/${itemId}`;
+      const path = `households/${targetHouseholdId}/groceries/${itemId}`;
       try {
-        await deleteDoc(doc(db, 'households', HOUSEHOLD_ID, 'groceries', itemId));
+        await deleteDoc(doc(db, 'households', targetHouseholdId, 'groceries', itemId));
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, path);
       }
     },
-    [previewMode]
+    [previewMode, targetHouseholdId]
   );
 
   const clearCheckedGroceries = useCallback(async () => {
     const checkedItems = groceries.filter((g) => g.checked);
     if (checkedItems.length === 0) return;
 
-    if (previewMode) {
+    if (previewMode || !db) {
       setGroceries((prev) => prev.filter((g) => !g.checked));
       return;
     }
 
     const batch = writeBatch(db);
     for (const item of checkedItems) {
-      batch.delete(doc(db, 'households', HOUSEHOLD_ID, 'groceries', item.id));
+      batch.delete(doc(db, 'households', targetHouseholdId, 'groceries', item.id));
     }
     try {
       await batch.commit();
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `households/${HOUSEHOLD_ID}/groceries`);
+      handleFirestoreError(err, OperationType.DELETE, `households/${targetHouseholdId}/groceries`);
     }
-  }, [groceries, previewMode]);
+  }, [groceries, previewMode, targetHouseholdId]);
 
   const updateGrocery = useCallback(
     async (
@@ -1179,7 +1823,7 @@ export function useHouseholdHub() {
       input: { name: string; quantity: string; category: GroceryCategory; notes: string }
     ) => {
       if (!activeUser) return;
-      if (previewMode) {
+      if (previewMode || !db) {
         setGroceries((prev) =>
           prev.map((g) =>
             g.id === item.id
@@ -1198,9 +1842,9 @@ export function useHouseholdHub() {
         return;
       }
 
-      const path = `households/${HOUSEHOLD_ID}/groceries/${item.id}`;
+      const path = `households/${targetHouseholdId}/groceries/${item.id}`;
       try {
-        await updateDoc(doc(db, 'households', HOUSEHOLD_ID, 'groceries', item.id), {
+        await updateDoc(doc(db, 'households', targetHouseholdId, 'groceries', item.id), {
           name: input.name,
           quantity: input.quantity,
           category: input.category,
@@ -1212,7 +1856,7 @@ export function useHouseholdHub() {
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
     },
-    [activeUser, previewMode, pushToast]
+    [activeUser, previewMode, targetHouseholdId, pushToast]
   );
 
   const checkAllRemainingGroceries = useCallback(async () => {
@@ -1220,7 +1864,7 @@ export function useHouseholdHub() {
     const remainingItems = groceries.filter((g) => !g.checked);
     if (remainingItems.length === 0) return;
 
-    if (previewMode) {
+    if (previewMode || !db) {
       const now = Date.now();
       setGroceries((prev) =>
         prev.map((g) =>
@@ -1235,7 +1879,7 @@ export function useHouseholdHub() {
 
     const batch = writeBatch(db);
     for (const item of remainingItems.slice(0, 450)) {
-      batch.update(doc(db, 'households', HOUSEHOLD_ID, 'groceries', item.id), {
+      batch.update(doc(db, 'households', targetHouseholdId, 'groceries', item.id), {
         checked: true,
         checkedByName: activeUser.displayName,
         updatedAt: serverTimestamp(),
@@ -1245,12 +1889,12 @@ export function useHouseholdHub() {
       await batch.commit();
       pushToast('List Checked Off', `Marked ${remainingItems.length} items as picked up.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `households/${HOUSEHOLD_ID}/groceries`);
+      handleFirestoreError(err, OperationType.UPDATE, `households/${targetHouseholdId}/groceries`);
     }
-  }, [activeUser, groceries, previewMode, pushToast]);
+  }, [activeUser, groceries, previewMode, targetHouseholdId, pushToast]);
 
   // ===========================================================================
-  // Chore Mutations (with Real-Time Chore Notifications!)
+  // Chore Mutations
   // ===========================================================================
 
   const addChore = useCallback(
@@ -1269,12 +1913,12 @@ export function useHouseholdHub() {
       const weekStart = household?.currentWeekStart || getWeekStartIso();
       const now = Date.now();
 
-      if (previewMode) {
+      if (previewMode || !db) {
         setChores((prev) => [
           ...prev,
           {
             id: choreId,
-            householdId: HOUSEHOLD_ID,
+            householdId: targetHouseholdId,
             title: input.title,
             room: input.room,
             dayOfWeek: input.dayOfWeek,
@@ -1291,10 +1935,10 @@ export function useHouseholdHub() {
           },
         ]);
       } else {
-        const path = `households/${HOUSEHOLD_ID}/chores/${choreId}`;
+        const path = `households/${targetHouseholdId}/chores/${choreId}`;
         try {
-          await setDoc(doc(db, 'households', HOUSEHOLD_ID, 'chores', choreId), {
-            householdId: HOUSEHOLD_ID,
+          await setDoc(doc(db, 'households', targetHouseholdId, 'chores', choreId), {
+            householdId: targetHouseholdId,
             title: input.title,
             room: input.room,
             dayOfWeek: input.dayOfWeek,
@@ -1325,7 +1969,7 @@ export function useHouseholdHub() {
         pushToast('Alert Sent', `Notified ${assignedName} about "${input.title}".`);
       }
     },
-    [activeUser, household, members, previewMode, emitChoreNotification, pushToast]
+    [activeUser, household, members, previewMode, targetHouseholdId, emitChoreNotification, pushToast]
   );
 
   const toggleChoreStatus = useCallback(
@@ -1334,7 +1978,7 @@ export function useHouseholdHub() {
       const nextStatus = chore.status === 'done' ? 'pending' : 'done';
       const completedByName = nextStatus === 'done' ? activeUser.displayName : '';
 
-      if (previewMode) {
+      if (previewMode || !db) {
         setChores((prev) =>
           prev.map((c) =>
             c.id === chore.id
@@ -1343,9 +1987,9 @@ export function useHouseholdHub() {
           )
         );
       } else {
-        const path = `households/${HOUSEHOLD_ID}/chores/${chore.id}`;
+        const path = `households/${targetHouseholdId}/chores/${chore.id}`;
         try {
-          await updateDoc(doc(db, 'households', HOUSEHOLD_ID, 'chores', chore.id), {
+          await updateDoc(doc(db, 'households', targetHouseholdId, 'chores', chore.id), {
             status: nextStatus,
             completedByName,
             updatedAt: serverTimestamp(),
@@ -1366,7 +2010,7 @@ export function useHouseholdHub() {
         pushToast('Chore Completed', `Family notified that "${chore.title}" is done.`);
       }
     },
-    [activeUser, previewMode, emitChoreNotification, pushToast]
+    [activeUser, previewMode, targetHouseholdId, emitChoreNotification, pushToast]
   );
 
   const reassignChore = useCallback(
@@ -1375,7 +2019,7 @@ export function useHouseholdHub() {
       const target = members.find((m) => m.uid === newMemberUid);
       if (!target) return;
 
-      if (previewMode) {
+      if (previewMode || !db) {
         setChores((prev) =>
           prev.map((c) =>
             c.id === chore.id
@@ -1389,9 +2033,9 @@ export function useHouseholdHub() {
           )
         );
       } else {
-        const path = `households/${HOUSEHOLD_ID}/chores/${chore.id}`;
+        const path = `households/${targetHouseholdId}/chores/${chore.id}`;
         try {
-          await updateDoc(doc(db, 'households', HOUSEHOLD_ID, 'chores', chore.id), {
+          await updateDoc(doc(db, 'households', targetHouseholdId, 'chores', chore.id), {
             assignedMemberUid: target.uid,
             assignedMemberName: target.displayName,
             status: chore.status,
@@ -1413,7 +2057,7 @@ export function useHouseholdHub() {
       });
       pushToast('Chore Reassigned', `Notified ${target.displayName} about "${chore.title}".`);
     },
-    [activeUser, members, previewMode, emitChoreNotification, pushToast]
+    [activeUser, members, previewMode, targetHouseholdId, emitChoreNotification, pushToast]
   );
 
   const rotateWeeklyChores = useCallback(async () => {
@@ -1423,7 +2067,7 @@ export function useHouseholdHub() {
     const updates = computeRotatedChores(chores, members, nextWeekStart);
     const nextRotationCount = household.rotationCount + 1;
 
-    if (previewMode) {
+    if (previewMode || !db) {
       setHousehold((prev) =>
         prev
           ? {
@@ -1452,13 +2096,13 @@ export function useHouseholdHub() {
       );
     } else {
       const batch = writeBatch(db);
-      batch.update(doc(db, 'households', HOUSEHOLD_ID), {
+      batch.update(doc(db, 'households', targetHouseholdId), {
         currentWeekStart: nextWeekStart,
         rotationCount: nextRotationCount,
         updatedAt: serverTimestamp(),
       });
       for (const u of updates) {
-        batch.update(doc(db, 'households', HOUSEHOLD_ID, 'chores', u.choreId), {
+        batch.update(doc(db, 'households', targetHouseholdId, 'chores', u.choreId), {
           assignedMemberUid: u.assignedMemberUid,
           assignedMemberName: u.assignedMemberName,
           status: u.status,
@@ -1470,7 +2114,7 @@ export function useHouseholdHub() {
       try {
         await batch.commit();
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `households/${HOUSEHOLD_ID}/chores`);
+        handleFirestoreError(err, OperationType.UPDATE, `households/${targetHouseholdId}/chores`);
       }
     }
 
@@ -1482,22 +2126,22 @@ export function useHouseholdHub() {
       message: `${activeUser.displayName} rotated weekly chores for the week of ${nextWeekStart}.`,
     });
     pushToast('Chores Rotated', `Assignments advanced for the week of ${nextWeekStart}.`);
-  }, [activeUser, household, chores, members, previewMode, emitChoreNotification, pushToast]);
+  }, [activeUser, household, chores, members, previewMode, targetHouseholdId, emitChoreNotification, pushToast]);
 
   const deleteChore = useCallback(
     async (choreId: string) => {
-      if (previewMode) {
+      if (previewMode || !db) {
         setChores((prev) => prev.filter((c) => c.id !== choreId));
         return;
       }
-      const path = `households/${HOUSEHOLD_ID}/chores/${choreId}`;
+      const path = `households/${targetHouseholdId}/chores/${choreId}`;
       try {
-        await deleteDoc(doc(db, 'households', HOUSEHOLD_ID, 'chores', choreId));
+        await deleteDoc(doc(db, 'households', targetHouseholdId, 'chores', choreId));
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, path);
       }
     },
-    [previewMode]
+    [previewMode, targetHouseholdId]
   );
 
   const updateChore = useCallback(
@@ -1516,7 +2160,7 @@ export function useHouseholdHub() {
       const assignedMember = members.find((m) => m.uid === input.assignedMemberUid);
       const assignedMemberName = assignedMember?.displayName || chore.assignedMemberName;
 
-      if (previewMode) {
+      if (previewMode || !db) {
         setChores((prev) =>
           prev.map((c) =>
             c.id === chore.id
@@ -1538,9 +2182,9 @@ export function useHouseholdHub() {
         return;
       }
 
-      const path = `households/${HOUSEHOLD_ID}/chores/${chore.id}`;
+      const path = `households/${targetHouseholdId}/chores/${chore.id}`;
       try {
-        await updateDoc(doc(db, 'households', HOUSEHOLD_ID, 'chores', chore.id), {
+        await updateDoc(doc(db, 'households', targetHouseholdId, 'chores', chore.id), {
           title: input.title,
           room: input.room,
           dayOfWeek: input.dayOfWeek,
@@ -1555,7 +2199,7 @@ export function useHouseholdHub() {
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
     },
-    [activeUser, members, previewMode, pushToast]
+    [activeUser, members, previewMode, targetHouseholdId, pushToast]
   );
 
   // ===========================================================================
@@ -1573,12 +2217,12 @@ export function useHouseholdHub() {
       const annId = generateSafeId('ann');
       const now = Date.now();
 
-      if (previewMode) {
+      if (previewMode || !db) {
         setAnnouncements((prev) =>
           [
             {
               id: annId,
-              householdId: HOUSEHOLD_ID,
+              householdId: targetHouseholdId,
               title: input.title,
               body: input.body,
               priority: input.priority,
@@ -1595,10 +2239,10 @@ export function useHouseholdHub() {
         return;
       }
 
-      const path = `households/${HOUSEHOLD_ID}/announcements/${annId}`;
+      const path = `households/${targetHouseholdId}/announcements/${annId}`;
       try {
-        await setDoc(doc(db, 'households', HOUSEHOLD_ID, 'announcements', annId), {
-          householdId: HOUSEHOLD_ID,
+        await setDoc(doc(db, 'households', targetHouseholdId, 'announcements', annId), {
+          householdId: targetHouseholdId,
           title: input.title,
           body: input.body,
           priority: input.priority,
@@ -1613,7 +2257,7 @@ export function useHouseholdHub() {
         handleFirestoreError(err, OperationType.CREATE, path);
       }
     },
-    [activeUser, previewMode]
+    [activeUser, previewMode, targetHouseholdId]
   );
 
   const toggleAcknowledgeAnnouncement = useCallback(
@@ -1624,7 +2268,7 @@ export function useHouseholdHub() {
         ? ann.acknowledgedBy.filter((uid) => uid !== activeUser.uid)
         : [...ann.acknowledgedBy, activeUser.uid].slice(0, LIMITS.MAX_ARRAY_UIDS);
 
-      if (previewMode) {
+      if (previewMode || !db) {
         setAnnouncements((prev) =>
           prev.map((a) =>
             a.id === ann.id ? { ...a, acknowledgedBy: nextAck, updatedAtMs: Date.now() } : a
@@ -1633,9 +2277,9 @@ export function useHouseholdHub() {
         return;
       }
 
-      const path = `households/${HOUSEHOLD_ID}/announcements/${ann.id}`;
+      const path = `households/${targetHouseholdId}/announcements/${ann.id}`;
       try {
-        await updateDoc(doc(db, 'households', HOUSEHOLD_ID, 'announcements', ann.id), {
+        await updateDoc(doc(db, 'households', targetHouseholdId, 'announcements', ann.id), {
           acknowledgedBy: nextAck,
           updatedAt: serverTimestamp(),
         });
@@ -1643,13 +2287,13 @@ export function useHouseholdHub() {
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
     },
-    [activeUser, previewMode]
+    [activeUser, previewMode, targetHouseholdId]
   );
 
   const togglePinAnnouncement = useCallback(
     async (ann: HouseAnnouncement) => {
       const nextPinned = !ann.pinned;
-      if (previewMode) {
+      if (previewMode || !db) {
         setAnnouncements((prev) =>
           prev
             .map((a) =>
@@ -1660,9 +2304,9 @@ export function useHouseholdHub() {
         return;
       }
 
-      const path = `households/${HOUSEHOLD_ID}/announcements/${ann.id}`;
+      const path = `households/${targetHouseholdId}/announcements/${ann.id}`;
       try {
-        await updateDoc(doc(db, 'households', HOUSEHOLD_ID, 'announcements', ann.id), {
+        await updateDoc(doc(db, 'households', targetHouseholdId, 'announcements', ann.id), {
           pinned: nextPinned,
           updatedAt: serverTimestamp(),
         });
@@ -1670,23 +2314,23 @@ export function useHouseholdHub() {
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
     },
-    [previewMode]
+    [previewMode, targetHouseholdId]
   );
 
   const deleteAnnouncement = useCallback(
     async (annId: string) => {
-      if (previewMode) {
+      if (previewMode || !db) {
         setAnnouncements((prev) => prev.filter((a) => a.id !== annId));
         return;
       }
-      const path = `households/${HOUSEHOLD_ID}/announcements/${annId}`;
+      const path = `households/${targetHouseholdId}/announcements/${annId}`;
       try {
-        await deleteDoc(doc(db, 'households', HOUSEHOLD_ID, 'announcements', annId));
+        await deleteDoc(doc(db, 'households', targetHouseholdId, 'announcements', annId));
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, path);
       }
     },
-    [previewMode]
+    [previewMode, targetHouseholdId]
   );
 
   // ===========================================================================
@@ -1709,12 +2353,12 @@ export function useHouseholdHub() {
       const expenseId = generateSafeId('exp');
       const now = Date.now();
 
-      if (previewMode) {
+      if (previewMode || !db) {
         setExpenses((prev) =>
           [
             {
               id: expenseId,
-              householdId: HOUSEHOLD_ID,
+              householdId: targetHouseholdId,
               description: input.description,
               amountCents: input.amountCents,
               category: input.category,
@@ -1736,10 +2380,10 @@ export function useHouseholdHub() {
         return;
       }
 
-      const path = `households/${HOUSEHOLD_ID}/expenses/${expenseId}`;
+      const path = `households/${targetHouseholdId}/expenses/${expenseId}`;
       try {
-        await setDoc(doc(db, 'households', HOUSEHOLD_ID, 'expenses', expenseId), {
-          householdId: HOUSEHOLD_ID,
+        await setDoc(doc(db, 'households', targetHouseholdId, 'expenses', expenseId), {
+          householdId: targetHouseholdId,
           description: input.description,
           amountCents: input.amountCents,
           category: input.category,
@@ -1756,23 +2400,23 @@ export function useHouseholdHub() {
         handleFirestoreError(err, OperationType.CREATE, path);
       }
     },
-    [activeUser, members, previewMode]
+    [activeUser, members, previewMode, targetHouseholdId]
   );
 
   const deleteExpense = useCallback(
     async (expenseId: string) => {
-      if (previewMode) {
+      if (previewMode || !db) {
         setExpenses((prev) => prev.filter((e) => e.id !== expenseId));
         return;
       }
-      const path = `households/${HOUSEHOLD_ID}/expenses/${expenseId}`;
+      const path = `households/${targetHouseholdId}/expenses/${expenseId}`;
       try {
-        await deleteDoc(doc(db, 'households', HOUSEHOLD_ID, 'expenses', expenseId));
+        await deleteDoc(doc(db, 'households', targetHouseholdId, 'expenses', expenseId));
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, path);
       }
     },
-    [previewMode]
+    [previewMode, targetHouseholdId]
   );
 
   // ===========================================================================
@@ -1793,12 +2437,12 @@ export function useHouseholdHub() {
       const senderMember = members.find((m) => m.uid === activeUser.uid);
       const senderColor: AvatarColor = senderMember?.avatarColor ?? 'spruce';
 
-      if (previewMode) {
+      if (previewMode || !db) {
         setMessages((prev) => [
           ...prev,
           {
             id: msgId,
-            householdId: HOUSEHOLD_ID,
+            householdId: targetHouseholdId,
             text: input.text,
             senderUid: activeUser.uid,
             senderName: activeUser.displayName,
@@ -1814,10 +2458,10 @@ export function useHouseholdHub() {
         return;
       }
 
-      const path = `households/${HOUSEHOLD_ID}/messages/${msgId}`;
+      const path = `households/${targetHouseholdId}/messages/${msgId}`;
       try {
-        await setDoc(doc(db, 'households', HOUSEHOLD_ID, 'messages', msgId), {
-          householdId: HOUSEHOLD_ID,
+        await setDoc(doc(db, 'households', targetHouseholdId, 'messages', msgId), {
+          householdId: targetHouseholdId,
           text: input.text,
           senderUid: activeUser.uid,
           senderName: activeUser.displayName,
@@ -1833,27 +2477,27 @@ export function useHouseholdHub() {
         handleFirestoreError(err, OperationType.CREATE, path);
       }
     },
-    [activeUser, members, previewMode]
+    [activeUser, members, previewMode, targetHouseholdId]
   );
 
   const deleteChatMessage = useCallback(
     async (messageId: string) => {
-      if (previewMode) {
+      if (previewMode || !db) {
         setMessages((prev) => prev.filter((m) => m.id !== messageId));
         return;
       }
-      const path = `households/${HOUSEHOLD_ID}/messages/${messageId}`;
+      const path = `households/${targetHouseholdId}/messages/${messageId}`;
       try {
-        await deleteDoc(doc(db, 'households', HOUSEHOLD_ID, 'messages', messageId));
+        await deleteDoc(doc(db, 'households', targetHouseholdId, 'messages', messageId));
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, path);
       }
     },
-    [previewMode]
+    [previewMode, targetHouseholdId]
   );
 
   // ===========================================================================
-  // Private Family Access & Household Settings Mutations (Admin)
+  // Family Access & Household Settings Mutations (Admin)
   // ===========================================================================
 
   const inviteFamilyMember = useCallback(
@@ -1861,7 +2505,7 @@ export function useHouseholdHub() {
       if (!activeUser || !activeUser.isAdmin) return;
       const now = Date.now();
 
-      if (previewMode) {
+      if (previewMode || !db) {
         setInvites((prev) => {
           const filtered = prev.filter((inv) => inv.id !== input.inviteKey);
           return [
@@ -1900,7 +2544,7 @@ export function useHouseholdHub() {
   const removeFamilyInvite = useCallback(
     async (inviteKey: string) => {
       if (!activeUser || !activeUser.isAdmin) return;
-      if (previewMode) {
+      if (previewMode || !db) {
         setInvites((prev) => prev.filter((i) => i.id !== inviteKey));
         return;
       }
@@ -1918,13 +2562,13 @@ export function useHouseholdHub() {
     async (nextName: string) => {
       const trimmed = nextName.trim();
       if (!activeUser?.isAdmin || !trimmed || trimmed.length > LIMITS.HOUSEHOLD_NAME_MAX) return;
-      if (previewMode) {
+      if (previewMode || !db) {
         setHousehold((prev) => (prev ? { ...prev, name: trimmed } : prev));
         return;
       }
-      const path = `households/${HOUSEHOLD_ID}`;
+      const path = `households/${targetHouseholdId}`;
       try {
-        await updateDoc(doc(db, 'households', HOUSEHOLD_ID), {
+        await updateDoc(doc(db, 'households', targetHouseholdId), {
           name: trimmed,
           updatedAt: serverTimestamp(),
         });
@@ -1932,7 +2576,7 @@ export function useHouseholdHub() {
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
     },
-    [activeUser, previewMode]
+    [activeUser, previewMode, targetHouseholdId]
   );
 
   const updateMemberProfile = useCallback(
@@ -1941,7 +2585,7 @@ export function useHouseholdHub() {
       const trimmedName = input.displayName.trim().slice(0, LIMITS.LABEL_MAX);
       if (!trimmedName) return;
 
-      if (previewMode) {
+      if (previewMode || !db) {
         setMembers((prev) =>
           prev.map((m) =>
             m.uid === activeUser.uid
@@ -1954,9 +2598,9 @@ export function useHouseholdHub() {
         return;
       }
 
-      const path = `households/${HOUSEHOLD_ID}/members/${activeUser.uid}`;
+      const path = `households/${targetHouseholdId}/members/${activeUser.uid}`;
       try {
-        await updateDoc(doc(db, 'households', HOUSEHOLD_ID, 'members', activeUser.uid), {
+        await updateDoc(doc(db, 'households', targetHouseholdId, 'members', activeUser.uid), {
           displayName: trimmedName,
           avatarColor: input.avatarColor,
           updatedAt: serverTimestamp(),
@@ -1967,20 +2611,35 @@ export function useHouseholdHub() {
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
     },
-    [activeUser, previewMode, pushToast]
+    [activeUser, previewMode, targetHouseholdId, pushToast]
   );
 
-  // Explicit one-click starter pack seeding (<= 9 docs, guarded by `starterSeeded` sentinel)
+  // Explicit one-click starter pack seeding
   const loadStarterItems = useCallback(async () => {
     if (!activeUser || !activeUser.isAdmin || !household || household.starterSeeded) return;
-    if (previewMode) return;
+    if (previewMode || !db) {
+      const seed = buildPreviewSeedData();
+      setHousehold((prev) => (prev ? { ...prev, starterSeeded: true } : prev));
+      setGroceries(seed.groceries.map((g) => ({ ...g, householdId: targetHouseholdId })));
+      setChores(
+        seed.chores.map((c) => ({
+          ...c,
+          householdId: targetHouseholdId,
+          assignedMemberUid: activeUser.uid,
+          assignedMemberName: activeUser.displayName,
+        }))
+      );
+      setAnnouncements(seed.announcements.map((a) => ({ ...a, householdId: targetHouseholdId })));
+      pushToast('Starter Items Added', 'Added sample groceries, chores, and welcome announcements.');
+      return;
+    }
 
     const weekStart = household.currentWeekStart || getWeekStartIso();
     const todayIso = toIsoDate();
     const monthKey = getMonthKey(todayIso);
 
     const batch = writeBatch(db);
-    batch.update(doc(db, 'households', HOUSEHOLD_ID), {
+    batch.update(doc(db, 'households', targetHouseholdId), {
       starterSeeded: true,
       updatedAt: serverTimestamp(),
     });
@@ -1992,8 +2651,8 @@ export function useHouseholdHub() {
     ];
     for (const item of starterGroceries) {
       const id = generateSafeId('groc');
-      batch.set(doc(db, 'households', HOUSEHOLD_ID, 'groceries', id), {
-        householdId: HOUSEHOLD_ID,
+      batch.set(doc(db, 'households', targetHouseholdId, 'groceries', id), {
+        householdId: targetHouseholdId,
         name: item.name,
         quantity: item.quantity,
         category: item.category,
@@ -2014,8 +2673,8 @@ export function useHouseholdHub() {
     ];
     for (const c of starterChores) {
       const id = generateSafeId('chore');
-      batch.set(doc(db, 'households', HOUSEHOLD_ID, 'chores', id), {
-        householdId: HOUSEHOLD_ID,
+      batch.set(doc(db, 'households', targetHouseholdId, 'chores', id), {
+        householdId: targetHouseholdId,
         title: c.title,
         room: c.room,
         dayOfWeek: c.dayOfWeek,
@@ -2033,9 +2692,9 @@ export function useHouseholdHub() {
     }
 
     const annId = generateSafeId('ann');
-    batch.set(doc(db, 'households', HOUSEHOLD_ID, 'announcements', annId), {
-      householdId: HOUSEHOLD_ID,
-      title: 'Welcome to our private family hub',
+    batch.set(doc(db, 'households', targetHouseholdId, 'announcements', annId), {
+      householdId: targetHouseholdId,
+      title: 'Welcome to our NestLoop home',
       body: 'Add groceries as items run low, check off weekly chores, and log shared household purchases here.',
       priority: 'normal',
       pinned: true,
@@ -2047,8 +2706,8 @@ export function useHouseholdHub() {
     });
 
     const expId = generateSafeId('exp');
-    batch.set(doc(db, 'households', HOUSEHOLD_ID, 'expenses', expId), {
-      householdId: HOUSEHOLD_ID,
+    batch.set(doc(db, 'households', targetHouseholdId, 'expenses', expId), {
+      householdId: targetHouseholdId,
       description: 'Weekly grocery run',
       amountCents: 125000,
       category: 'Groceries',
@@ -2066,9 +2725,9 @@ export function useHouseholdHub() {
       await batch.commit();
       pushToast('Starter Items Added', 'Added sample groceries, chores, an announcement, and an expense.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `households/${HOUSEHOLD_ID}`);
+      handleFirestoreError(err, OperationType.WRITE, `households/${targetHouseholdId}`);
     }
-  }, [activeUser, household, previewMode, pushToast]);
+  }, [activeUser, household, previewMode, targetHouseholdId, pushToast]);
 
   // ===========================================================================
   // Family Recipe Book, Dish Photos & Meal Planning Mutations
@@ -2166,11 +2825,11 @@ export function useHouseholdHub() {
       const now = Date.now();
       const dietaryTags = normalizeDietaryTags(input.dietaryTags ?? []);
 
-      if (previewMode) {
+      if (previewMode || !db) {
         setRecipes((prev) => [
           {
             id: recipeId,
-            householdId: HOUSEHOLD_ID,
+            householdId: targetHouseholdId,
             title: input.title,
             mealCategory: input.mealCategory,
             prepMinutes: input.prepMinutes,
@@ -2190,10 +2849,10 @@ export function useHouseholdHub() {
         return;
       }
 
-      const path = `households/${HOUSEHOLD_ID}/recipes/${recipeId}`;
+      const path = `households/${targetHouseholdId}/recipes/${recipeId}`;
       try {
-        await setDoc(doc(db, 'households', HOUSEHOLD_ID, 'recipes', recipeId), {
-          householdId: HOUSEHOLD_ID,
+        await setDoc(doc(db, 'households', targetHouseholdId, 'recipes', recipeId), {
+          householdId: targetHouseholdId,
           title: input.title,
           mealCategory: input.mealCategory,
           prepMinutes: input.prepMinutes,
@@ -2212,13 +2871,13 @@ export function useHouseholdHub() {
         handleFirestoreError(err, OperationType.CREATE, path);
       }
     },
-    [activeUser, previewMode, pushToast]
+    [activeUser, previewMode, targetHouseholdId, pushToast]
   );
 
   const updateRecipePhoto = useCallback(
     async (recipeId: string, imageUrl: string) => {
       if (!activeUser) return;
-      if (previewMode) {
+      if (previewMode || !db) {
         setRecipes((prev) =>
           prev.map((r) =>
             r.id === recipeId ? { ...r, imageUrl, updatedAtMs: Date.now() } : r
@@ -2227,9 +2886,9 @@ export function useHouseholdHub() {
         pushToast('Dish Photo Updated', 'Updated the recipe photo for everyone at home.');
         return;
       }
-      const path = `households/${HOUSEHOLD_ID}/recipes/${recipeId}`;
+      const path = `households/${targetHouseholdId}/recipes/${recipeId}`;
       try {
-        await updateDoc(doc(db, 'households', HOUSEHOLD_ID, 'recipes', recipeId), {
+        await updateDoc(doc(db, 'households', targetHouseholdId, 'recipes', recipeId), {
           imageUrl,
           updatedAt: serverTimestamp(),
         });
@@ -2238,7 +2897,7 @@ export function useHouseholdHub() {
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
     },
-    [activeUser, previewMode, pushToast]
+    [activeUser, previewMode, targetHouseholdId, pushToast]
   );
 
   const updateRecipe = useCallback(
@@ -2258,7 +2917,7 @@ export function useHouseholdHub() {
       if (!activeUser) return;
       const dietaryTags = normalizeDietaryTags(input.dietaryTags ?? []);
 
-      if (previewMode) {
+      if (previewMode || !db) {
         setRecipes((prev) =>
           prev.map((r) =>
             r.id === recipeId
@@ -2281,9 +2940,9 @@ export function useHouseholdHub() {
         return;
       }
 
-      const path = `households/${HOUSEHOLD_ID}/recipes/${recipeId}`;
+      const path = `households/${targetHouseholdId}/recipes/${recipeId}`;
       try {
-        await updateDoc(doc(db, 'households', HOUSEHOLD_ID, 'recipes', recipeId), {
+        await updateDoc(doc(db, 'households', targetHouseholdId, 'recipes', recipeId), {
           title: input.title,
           mealCategory: input.mealCategory,
           prepMinutes: input.prepMinutes,
@@ -2299,23 +2958,23 @@ export function useHouseholdHub() {
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
     },
-    [activeUser, previewMode, pushToast]
+    [activeUser, previewMode, targetHouseholdId, pushToast]
   );
 
   const deleteRecipe = useCallback(
     async (recipeId: string) => {
-      if (previewMode) {
+      if (previewMode || !db) {
         setRecipes((prev) => prev.filter((r) => r.id !== recipeId));
         return;
       }
-      const path = `households/${HOUSEHOLD_ID}/recipes/${recipeId}`;
+      const path = `households/${targetHouseholdId}/recipes/${recipeId}`;
       try {
-        await deleteDoc(doc(db, 'households', HOUSEHOLD_ID, 'recipes', recipeId));
+        await deleteDoc(doc(db, 'households', targetHouseholdId, 'recipes', recipeId));
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, path);
       }
     },
-    [previewMode]
+    [previewMode, targetHouseholdId]
   );
 
   const addIngredientsToGroceries = useCallback(
@@ -2330,10 +2989,10 @@ export function useHouseholdHub() {
       const now = Date.now();
       const noteText = sourceLabel ? `For ${sourceLabel}`.slice(0, LIMITS.GROCERY_NOTES_MAX) : '';
 
-      if (previewMode) {
+      if (previewMode || !db) {
         const added: GroceryItem[] = missing.map((ing, idx) => ({
           id: generateSafeId(`groc_${idx}`),
-          householdId: HOUSEHOLD_ID,
+          householdId: targetHouseholdId,
           name: ing.name,
           quantity: ing.quantity,
           category: ing.category,
@@ -2356,8 +3015,8 @@ export function useHouseholdHub() {
       const batch = writeBatch(db);
       for (const ing of missing.slice(0, 30)) {
         const itemId = generateSafeId('groc');
-        batch.set(doc(db, 'households', HOUSEHOLD_ID, 'groceries', itemId), {
-          householdId: HOUSEHOLD_ID,
+        batch.set(doc(db, 'households', targetHouseholdId, 'groceries', itemId), {
+          householdId: targetHouseholdId,
           name: ing.name,
           quantity: ing.quantity,
           category: ing.category,
@@ -2378,10 +3037,10 @@ export function useHouseholdHub() {
         );
         return missing.length;
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `households/${HOUSEHOLD_ID}/groceries`);
+        handleFirestoreError(err, OperationType.WRITE, `households/${targetHouseholdId}/groceries`);
       }
     },
-    [activeUser, groceries, previewMode, pushToast]
+    [activeUser, groceries, previewMode, targetHouseholdId, pushToast]
   );
 
   const saveMealPlanEntry = useCallback(
@@ -2403,14 +3062,14 @@ export function useHouseholdHub() {
       const now = Date.now();
       const existsLocally = mealPlans.some((m) => m.id === planId);
 
-      if (previewMode) {
+      if (previewMode || !db) {
         setMealPlans((prev) => {
           const filtered = prev.filter((m) => m.id !== planId);
           return [
             ...filtered,
             {
               id: planId,
-              householdId: HOUSEHOLD_ID,
+              householdId: targetHouseholdId,
               weekStart: input.weekStart,
               dayOfWeek: input.dayOfWeek,
               mealSlot: input.mealSlot,
@@ -2431,10 +3090,10 @@ export function useHouseholdHub() {
         return;
       }
 
-      const path = `households/${HOUSEHOLD_ID}/mealPlans/${planId}`;
+      const path = `households/${targetHouseholdId}/mealPlans/${planId}`;
       try {
         if (existsLocally) {
-          await updateDoc(doc(db, 'households', HOUSEHOLD_ID, 'mealPlans', planId), {
+          await updateDoc(doc(db, 'households', targetHouseholdId, 'mealPlans', planId), {
             recipeId: input.recipeId,
             recipeTitle: input.recipeTitle,
             recipeImageUrl: input.recipeImageUrl,
@@ -2445,8 +3104,8 @@ export function useHouseholdHub() {
             updatedAt: serverTimestamp(),
           });
         } else {
-          await setDoc(doc(db, 'households', HOUSEHOLD_ID, 'mealPlans', planId), {
-            householdId: HOUSEHOLD_ID,
+          await setDoc(doc(db, 'households', targetHouseholdId, 'mealPlans', planId), {
+            householdId: targetHouseholdId,
             weekStart: input.weekStart,
             dayOfWeek: input.dayOfWeek,
             mealSlot: input.mealSlot,
@@ -2467,27 +3126,27 @@ export function useHouseholdHub() {
         handleFirestoreError(err, existsLocally ? OperationType.UPDATE : OperationType.CREATE, path);
       }
     },
-    [activeUser, members, mealPlans, previewMode, pushToast]
+    [activeUser, members, mealPlans, previewMode, targetHouseholdId, pushToast]
   );
 
   const deleteMealPlanEntry = useCallback(
     async (planId: string) => {
-      if (previewMode) {
+      if (previewMode || !db) {
         setMealPlans((prev) => prev.filter((m) => m.id !== planId));
         return;
       }
-      const path = `households/${HOUSEHOLD_ID}/mealPlans/${planId}`;
+      const path = `households/${targetHouseholdId}/mealPlans/${planId}`;
       try {
-        await deleteDoc(doc(db, 'households', HOUSEHOLD_ID, 'mealPlans', planId));
+        await deleteDoc(doc(db, 'households', targetHouseholdId, 'mealPlans', planId));
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, path);
       }
     },
-    [previewMode]
+    [previewMode, targetHouseholdId]
   );
 
   // ===========================================================================
-  // Opt-In Real-Time Family Live Location Sharing (Owner-Only Write, Throttled)
+  // Opt-In Real-Time Family Live Location Sharing
   // ===========================================================================
 
   const publishLiveLocation = useCallback(
@@ -2523,12 +3182,12 @@ export function useHouseholdHub() {
         isSharing: validated.data.isSharing,
       };
 
-      if (previewMode) {
+      if (previewMode || !db) {
         setLiveLocations((prev) => {
           const existing = prev.find((l) => l.uid === activeUser.uid);
           const nextRec: LiveLocation = {
             id: activeUser.uid,
-            householdId: HOUSEHOLD_ID,
+            householdId: targetHouseholdId,
             uid: activeUser.uid,
             displayName: activeUser.displayName,
             avatarColor,
@@ -2547,8 +3206,8 @@ export function useHouseholdHub() {
         return;
       }
 
-      const docRef = doc(db, 'households', HOUSEHOLD_ID, 'liveLocations', activeUser.uid);
-      const path = `households/${HOUSEHOLD_ID}/liveLocations/${activeUser.uid}`;
+      const docRef = doc(db, 'households', targetHouseholdId, 'liveLocations', activeUser.uid);
+      const path = `households/${targetHouseholdId}/liveLocations/${activeUser.uid}`;
       const existsInState = liveLocations.some((l) => l.uid === activeUser.uid);
 
       try {
@@ -2570,7 +3229,7 @@ export function useHouseholdHub() {
           });
         } else {
           await setDoc(docRef, {
-            householdId: HOUSEHOLD_ID,
+            householdId: targetHouseholdId,
             uid: activeUser.uid,
             displayName: activeUser.displayName,
             avatarColor,
@@ -2587,7 +3246,7 @@ export function useHouseholdHub() {
         handleFirestoreError(err, existsInState ? OperationType.UPDATE : OperationType.CREATE, path);
       }
     },
-    [activeUser, members, liveLocations, previewMode]
+    [activeUser, members, liveLocations, previewMode, targetHouseholdId]
   );
 
   const stopLiveLocationSharing = useCallback(async () => {
@@ -2674,7 +3333,7 @@ export function useHouseholdHub() {
               }
             },
             () => {
-              // Keep last good pin if background watch encounters temporary signal loss
+              // Keep last good pin on brief signal loss
             },
             { enableHighAccuracy: true, maximumAge: 15_000, timeout: 12_000 }
           );
@@ -2776,10 +3435,12 @@ export function useHouseholdHub() {
   }, [activeUser, liveLocations, previewMode, publishLiveLocation, pushToast]);
 
   return {
+    firebaseConfigured: isFirebaseConfigured,
     previewMode,
     accessState,
     firebaseUser,
     activeUser,
+    activeHouseholdId: targetHouseholdId,
     authError,
     authBusy,
     dataLoaded,
@@ -2802,7 +3463,16 @@ export function useHouseholdHub() {
     fcmStatus,
     liveToast,
     dismissToast,
+    enterInteractivePreview,
     signInWithGoogle,
+    signInWithEmail,
+    signUpWithEmail,
+    sendPasswordReset,
+    refreshEmailVerification,
+    resendVerificationEmail,
+    createFamilyNest,
+    enterCreatedNest,
+    joinFamilyNest,
     signOutUser,
     enableChoreNotifications,
     markNotificationRead,

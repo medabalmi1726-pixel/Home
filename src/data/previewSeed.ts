@@ -15,6 +15,7 @@ import type {
 import { STARTER_RECIPE_IMAGES } from './recipeAssets';
 import {
   BOOTSTRAPPED_OWNER_EMAIL,
+  DEMO_INVITE_CODE,
   emailToInviteKey,
   getMonthKey,
   getWeekStartIso,
@@ -37,6 +38,9 @@ export function buildPreviewSeedData() {
     id: HOUSEHOLD_ID,
     name: 'Maple Street Family Home',
     ownerUid: 'uid_owner',
+    createdBy: 'uid_owner',
+    inviteCode: DEMO_INVITE_CODE,
+    members: ['uid_owner', 'uid_arjun', 'uid_priya', 'uid_rohan'],
     currentWeekStart: weekStart,
     rotationCount: 4,
     starterSeeded: true,

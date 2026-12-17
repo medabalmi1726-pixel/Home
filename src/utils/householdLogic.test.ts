@@ -765,3 +765,63 @@ test('getTodayWeekdayShort and validateProfileUpdateInput enforce expected value
   }
 });
 
+import {
+  DEMO_INVITE_CODE,
+  generateNestInviteCode,
+  INVITE_CODE_REGEX,
+  isValidInviteCode,
+  normalizeInviteCode,
+  validateEmailAuthInput,
+  validateHouseholdNameInput,
+} from './householdLogic';
+
+test('generateNestInviteCode produces unambiguous 6-char uppercase codes and excludes 0/O/1/I', () => {
+  for (let i = 0; i < 40; i += 1) {
+    const code = generateNestInviteCode();
+    assert.equal(code.length, 6);
+    assert.match(code, INVITE_CODE_REGEX);
+    assert.equal(/[0O1I]/.test(code), false);
+  }
+  assert.equal(isValidInviteCode(DEMO_INVITE_CODE), true);
+  assert.equal(isValidInviteCode('0O1IAB'), false);
+  assert.equal(normalizeInviteCode('  ne-st 26xx '), 'NEST26');
+});
+
+test('validateHouseholdNameInput, validateEmailAuthInput, and Email auth error messages', () => {
+  assert.equal(validateHouseholdNameInput('   ').ok, false);
+  const home = validateHouseholdNameInput('  The Sharma Home ');
+  assert.equal(home.ok, true);
+  if (home.ok) assert.equal(home.data.name, 'The Sharma Home');
+
+  assert.equal(
+    validateEmailAuthInput({ email: 'invalid', password: 'secret', mode: 'signin' }).ok,
+    false
+  );
+  assert.equal(
+    validateEmailAuthInput({ email: 'maya@example.com', password: '123', mode: 'signin' }).ok,
+    false
+  );
+  assert.equal(
+    validateEmailAuthInput({
+      email: 'maya@example.com',
+      password: 'password123',
+      displayName: '   ',
+      mode: 'signup',
+    }).ok,
+    false
+  );
+  const okSignup = validateEmailAuthInput({
+    email: '  Maya@Example.com ',
+    password: 'password123',
+    displayName: 'Maya',
+    mode: 'signup',
+  });
+  assert.equal(okSignup.ok, true);
+
+  const wrongCred = formatFirebaseAuthError({ code: 'auth/invalid-credential' });
+  assert.match(wrongCred.message ?? '', /Incorrect email or password/i);
+  const inUse = formatFirebaseAuthError({ code: 'auth/email-already-in-use' });
+  assert.match(inUse.message ?? '', /already exists/i);
+});
+
+

@@ -1,5 +1,54 @@
 {
   "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private user account profile storing the user's linked NestLoop householdId and PII (email). Strictly isolated to the owning user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 120,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$",
+          "description": "Normalized email address of the signed-in user."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display name shown inside the household."
+        },
+        "householdId": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Active NestLoop household ID, or empty string prior to onboarding."
+        },
+        "avatarColor": {
+          "type": "string",
+          "enum": ["spruce", "slate", "indigo", "amber", "teal", "rose"],
+          "description": "Preferred member avatar badge color."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last account update."
+        }
+      },
+      "required": ["uid", "email", "displayName", "householdId", "createdAt", "updatedAt"]
+    },
     "Household": {
       "title": "Household",
       "description": "Root configuration document for the private family household hub.",
@@ -17,6 +66,24 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
           "description": "UID of the family admin who initialized the household."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the household creator."
+        },
+        "inviteCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-HJ-NP-Z2-9]{6}$",
+          "description": "Unique 6-character uppercase family invite code (excluding 0/O and 1/I)."
+        },
+        "members": {
+          "type": "array",
+          "description": "Bounded list (max 20) of verified family member UIDs belonging to this household."
         },
         "currentWeekStart": {
           "type": "string",
@@ -47,6 +114,9 @@
       "required": [
         "name",
         "ownerUid",
+        "createdBy",
+        "inviteCode",
+        "members",
         "currentWeekStart",
         "rotationCount",
         "starterSeeded",
@@ -989,6 +1059,10 @@
     }
   },
   "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Owner-only user account document mapping UID to active NestLoop householdId."
+    },
     "/familyInvites/{inviteKey}": {
       "schema": { "$ref": "#/entities/FamilyInvite" },
       "description": "Private family email allowlist managed strictly by the household admin."

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Bell, Lock, Plus, Trash2, User } from 'lucide-react';
+import { Bell, Check, Copy, KeyRound, Lock, Plus, Trash2, User } from 'lucide-react';
 import type { AvatarColor, FamilyInvite, FamilyMember, HouseholdDoc, MemberRole } from '../types';
 import {
   AVATAR_COLORS,
@@ -65,6 +65,7 @@ export function FamilyAccessView({
 
   const [homeName, setHomeName] = useState(household?.name || 'Our Family Hub');
   const [savingName, setSavingName] = useState(false);
+  const [inviteCodeCopied, setInviteCodeCopied] = useState(false);
 
   const [profileName, setProfileName] = useState(currentMember?.displayName || '');
   const [profileColor, setProfileColor] = useState<AvatarColor>(
@@ -74,11 +75,28 @@ export function FamilyAccessView({
   const [savingProfile, setSavingProfile] = useState(false);
 
   useEffect(() => {
+    if (household?.name) {
+      setHomeName(household.name);
+    }
+  }, [household?.name]);
+
+  useEffect(() => {
     if (currentMember) {
       setProfileName(currentMember.displayName);
       setProfileColor(currentMember.avatarColor);
     }
   }, [currentMember]);
+
+  async function handleCopyInviteCode() {
+    if (!household?.inviteCode || typeof navigator === 'undefined') return;
+    try {
+      await navigator.clipboard.writeText(household.inviteCode);
+      setInviteCodeCopied(true);
+      window.setTimeout(() => setInviteCodeCopied(false), 2200);
+    } catch {
+      setInviteCodeCopied(false);
+    }
+  }
 
   async function handleInviteSubmit(e: FormEvent) {
     e.preventDefault();
@@ -132,6 +150,51 @@ export function FamilyAccessView({
 
   return (
     <div className="space-y-6">
+      {/* 6-Digit Family Invite Code Card */}
+      {household?.inviteCode && (
+        <section className="hearth-card p-6 bg-[#E6F7F5]/65 border-[#BEEAE4] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-[#158074]" aria-hidden="true" />
+              <h2 className="font-display text-base font-semibold text-slate-900">
+                Share your 6-digit Invite Code
+              </h2>
+            </div>
+            <p className="text-sm text-slate-600 max-w-2xl">
+              Anyone with a verified NestLoop account can join{' '}
+              <strong className="text-slate-900">{household.name}</strong> by entering this code
+              during setup.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            <span
+              data-testid="household-invite-code"
+              className="font-mono tabular-nums text-xl sm:text-2xl font-bold tracking-[0.2em] text-slate-900 bg-white px-4 py-2 rounded-xl border border-[#BEEAE4] shadow-2xs"
+            >
+              {household.inviteCode}
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleCopyInviteCode()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-[#158074] bg-white hover:bg-slate-50 border border-[#BEEAE4] rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {inviteCodeCopied ? (
+                <>
+                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Copy Code</span>
+                </>
+              )}
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* Real-time Chore Alerts & Firebase Cloud Messaging */}
       <section className="hearth-card p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div className="space-y-1">

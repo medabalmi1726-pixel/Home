@@ -5,14 +5,17 @@ import {
   Command,
   LayoutDashboard,
   LogOut,
+  MailCheck,
   MapPin,
   Megaphone,
   Menu,
   MessageSquare,
   Receipt,
+  RefreshCw,
   Search,
   Shield,
   ShoppingBasket,
+  Sparkles,
   UtensilsCrossed,
   WifiOff,
   X,
@@ -20,12 +23,14 @@ import {
 import { AccessDeniedScreen } from './components/AccessDeniedScreen';
 import { AvatarBadge } from './components/AvatarBadge';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { NestLoopLogo } from './components/NestLoopLogo';
+import { NestOnboardingScreen } from './components/NestOnboardingScreen';
 import { NotificationCenter } from './components/NotificationCenter';
 import { QuickJumpModal } from './components/QuickJumpModal';
 import { SignInScreen } from './components/SignInScreen';
 import { useHouseholdHub } from './hooks/useHouseholdHub';
 import type { ActiveTab } from './types';
-import { countUnreadNotifications } from './utils/householdLogic';
+import { countUnreadNotifications, DEMO_INVITE_CODE } from './utils/householdLogic';
 
 const loadOverviewView = () => import('./components/OverviewView');
 const loadFamilyChatView = () => import('./components/FamilyChatView');
@@ -94,6 +99,7 @@ function HearthAppContent() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [quickJumpOpen, setQuickJumpOpen] = useState(false);
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+  const [joinIntent, setJoinIntent] = useState(false);
 
   useEffect(() => {
     const handleQuota = () => setGmpQuotaExceeded(true);
@@ -117,15 +123,20 @@ function HearthAppContent() {
     void PRELOAD_BY_TAB[tab]?.();
   }, []);
 
+  const handleSignOut = useCallback(() => {
+    setJoinIntent(false);
+    void hub.signOutUser();
+  }, [hub]);
+
   if (hub.accessState === 'loading' || hub.accessState === 'checking_access') {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="text-center space-y-2">
-          <p className="font-display text-lg font-bold text-slate-900">Hearth</p>
-          <p className="text-sm text-slate-500">
+      <div className="min-h-screen bg-[#FAF6F0] flex items-center justify-center p-6">
+        <div className="text-center space-y-3">
+          <NestLoopLogo size="md" className="justify-center" />
+          <p className="text-sm text-[#475569]">
             {hub.accessState === 'checking_access'
-              ? 'Verifying private family access...'
-              : 'Loading your household hub...'}
+              ? 'Checking your Nest membership...'
+              : 'Loading NestLoop...'}
           </p>
         </div>
       </div>
@@ -135,9 +146,94 @@ function HearthAppContent() {
   if (hub.accessState === 'signed_out') {
     return (
       <SignInScreen
-        onSignIn={hub.signInWithGoogle}
+        firebaseConfigured={hub.firebaseConfigured}
+        onGoogleSignIn={hub.signInWithGoogle}
+        onEmailSignIn={hub.signInWithEmail}
+        onEmailSignUp={hub.signUpWithEmail}
+        onResetPassword={hub.sendPasswordReset}
+        onEnterPreview={hub.enterInteractivePreview}
+        joinIntent={joinIntent}
+        onSelectJoinIntent={setJoinIntent}
         busy={hub.authBusy}
         error={hub.authError}
+      />
+    );
+  }
+
+  if (hub.accessState === 'needs_email_verification') {
+    return (
+      <div className="min-h-screen bg-[#FAF6F0] text-[#1E293B] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-[#ECE4DC] shadow-[0_24px_60px_-20px_rgba(30,41,59,0.12)] p-7 space-y-5 animate-hearth-view">
+          <NestLoopLogo size="sm" />
+          <div className="w-11 h-11 rounded-2xl bg-[#E6F7F5] text-[#158074] flex items-center justify-center">
+            <MailCheck className="w-5 h-5" aria-hidden="true" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="font-display text-xl font-bold text-[#1E293B]">
+              Verify your email to continue
+            </h1>
+            <p className="text-sm text-[#475569] leading-relaxed">
+              We sent a verification link to{' '}
+              <strong className="font-mono text-[#1E293B]">
+                {hub.firebaseUser?.email || 'your email'}
+              </strong>
+              . Open the link in your inbox, then click Continue below to set up or join your Nest.
+            </p>
+          </div>
+
+          {hub.authError && (
+            <p role="alert" className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5">
+              {hub.authError}
+            </p>
+          )}
+
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() => void hub.refreshEmailVerification()}
+              disabled={hub.authBusy}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-bold text-white bg-[#F26649] hover:bg-[#E15336] disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${hub.authBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+              <span>I&apos;ve verified — Continue</span>
+            </button>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => void hub.resendVerificationEmail()}
+                className="px-3 py-2.5 text-xs font-semibold text-[#158074] bg-[#E6F7F5] hover:bg-[#D7F2EE] border border-[#BEEAE4] rounded-xl cursor-pointer"
+              >
+                Resend link
+              </button>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="px-3 py-2.5 text-xs font-semibold text-[#475569] bg-[#FAF6F0] hover:bg-[#F3ECE4] border border-[#E2D8CE] rounded-xl cursor-pointer"
+              >
+                Sign out
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (hub.accessState === 'needs_onboarding' && hub.activeUser) {
+    return (
+      <NestOnboardingScreen
+        userEmail={hub.activeUser.email}
+        userName={hub.activeUser.displayName}
+        initialTab={joinIntent ? 'join' : 'create'}
+        isPreviewFallback={!hub.firebaseConfigured || hub.previewMode}
+        onCreateNest={hub.createFamilyNest}
+        onJoinNest={hub.joinFamilyNest}
+        onEnterCreatedNest={() => {
+          setJoinIntent(false);
+          hub.enterCreatedNest();
+        }}
+        onSignOut={handleSignOut}
       />
     );
   }
@@ -146,7 +242,7 @@ function HearthAppContent() {
     return (
       <AccessDeniedScreen
         email={hub.firebaseUser?.email || 'Unknown account'}
-        onSignOut={hub.signOutUser}
+        onSignOut={handleSignOut}
       />
     );
   }
@@ -171,16 +267,8 @@ function HearthAppContent() {
         aria-label="Household navigation"
         className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-slate-200/90"
       >
-        <div className="h-16 px-5 flex items-center gap-2.5 border-b border-slate-200/80">
-          <span
-            aria-hidden="true"
-            className="w-7 h-7 rounded-lg bg-emerald-900 text-white font-display font-bold text-sm flex items-center justify-center shadow-2xs shrink-0"
-          >
-            H
-          </span>
-          <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
-            Hearth
-          </span>
+        <div className="h-16 px-5 flex items-center border-b border-slate-200/80">
+          <NestLoopLogo size="sm" />
         </div>
 
         <nav className="flex-1 px-3 py-5 space-y-1 overflow-y-auto">
@@ -226,7 +314,7 @@ function HearthAppContent() {
             </div>
             <button
               type="button"
-              onClick={hub.signOutUser}
+              onClick={handleSignOut}
               aria-label="Sign out"
               className="p-2 text-slate-400 hover:text-slate-900 hover:bg-white rounded-lg transition-colors cursor-pointer"
             >
@@ -246,15 +334,7 @@ function HearthAppContent() {
           />
           <aside className="relative w-72 max-w-[82vw] bg-white h-full flex flex-col border-r border-slate-200 shadow-xl z-10 animate-hearth-view">
             <div className="h-14 px-5 flex items-center justify-between border-b border-slate-200/80">
-              <div className="flex items-center gap-2.5">
-                <span
-                  aria-hidden="true"
-                  className="w-6 h-6 rounded-md bg-emerald-900 text-white font-display font-bold text-xs flex items-center justify-center shrink-0"
-                >
-                  H
-                </span>
-                <span className="font-display text-lg font-bold text-slate-900">Hearth</span>
-              </div>
+              <NestLoopLogo size="sm" />
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
@@ -297,7 +377,7 @@ function HearthAppContent() {
               </div>
               <button
                 type="button"
-                onClick={hub.signOutUser}
+                onClick={handleSignOut}
                 className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-white border border-slate-200 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Sign out
@@ -379,6 +459,30 @@ function HearthAppContent() {
             </button>
           </div>
         </header>
+
+        {/* Preview / Setup Banner when Firebase isn't configured or local preview mode is active */}
+        {(!hub.firebaseConfigured || hub.previewMode) && (
+          <div
+            role="status"
+            className="bg-[#1E293B] text-white border-b border-slate-800 px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-3.5 h-3.5 text-[#5EEAD4] shrink-0" aria-hidden="true" />
+              <span>
+                {!hub.firebaseConfigured
+                  ? `Interactive Preview Mode (Demo code: ${DEMO_INVITE_CODE}) — connect Firebase in AI Studio to enable cloud storage and multi-device sync.`
+                  : `Interactive Preview Mode (Demo code: ${DEMO_INVITE_CODE}) — exploring local sample household data.`}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="text-xs font-semibold text-[#5EEAD4] hover:underline whitespace-nowrap cursor-pointer"
+            >
+              Exit Preview
+            </button>
+          </div>
+        )}
 
         {/* Google Maps Platform quota notice (persisted at top level) */}
         {gmpQuotaExceeded && (
